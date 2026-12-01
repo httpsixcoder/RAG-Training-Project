@@ -1,6 +1,6 @@
 {
   "id": "20261201_113821",
-  "status": "running",
+  "status": "done",
   "dataset": "qa_v1_10.csv",
   "dataset_name": "qa_v1_10.csv",
   "samples": 10,
@@ -10,8 +10,8 @@
   "mode": "inproc",
   "embedding": "cloud",
   "started_at": "2026-12-01 11:38:21",
-  "finished_at": "",
-  "exit_code": null,
+  "finished_at": "2026-12-01 11:46:08",
+  "exit_code": 0,
   "error": "",
   "pid": 25232
 }

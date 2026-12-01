@@ -151,6 +151,8 @@ class FileImportService:
                 "chunk_count": 0,
                 "image_count": 0,
                 "page_count": 0,
+                "city": "",
+                "spots": [],
                 "error_message": None,
                 "created_at": now,
                 "updated_at": now,
@@ -191,6 +193,9 @@ class FileImportService:
                     chunk_count=len(final_state.get("indexed_chunk_ids") or []),
                     image_count=final_state.get("image_count", 0),
                     page_count=final_state.get("page_count", 0),
+                    # 以景点为组织维度：把识别出的目的地与景点带到列表页
+                    city=final_state.get("city", ""),
+                    spots=list(final_state.get("doc_spots") or []),
                     updated_at=_now(),
                     finished_at=_now(),
                     error_message=None,
@@ -277,6 +282,7 @@ class FileImportService:
                     "id", "doc_name", "doc_type", "file_ext", "file_size", "file_hash",
                     "knowledge_group_id", "knowledge_group_name", "status", "stage",
                     "progress", "chunk_count", "image_count", "page_count",
+                    "city", "spots",
                     "error_message", "created_at", "updated_at", "finished_at",
                 )}
 

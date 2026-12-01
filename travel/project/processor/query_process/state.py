@@ -64,6 +64,8 @@ class QueryGraphState(TypedDict):
     # 兼容旧字段：语义变为「识别出的旅游主题/景点」
     item_names: list
     spots: list
+    # spots 折叠出的目的地（city），用于在 Milvus 里按景点收敛检索范围
+    filter_cities: list
 
     is_stream: bool
 
@@ -102,6 +104,7 @@ DEFAULT_STATE: QueryGraphState = {
     "reranked_count": 0,
     "item_names": [],
     "spots": [],
+    "filter_cities": [],
     "short_circuit": False,
     "need_clarify": False,
     "clarify_reason": None,

@@ -118,6 +118,17 @@ class QueryConfig:
     )
     route_timeout_seconds: int = field(default_factory=lambda: _env_int("ROUTE_TIMEOUT_SECONDS", 15))
 
+    # ============ 景点收敛（以景点为组织维度） ============
+    # 开启后，查询先按识别到的目的地（city）在 Milvus 里收敛范围，
+    # 避免「问丽江的住宿却召回三亚的攻略」这类跨目的地噪声。
+    enable_spot_filter: bool = field(
+        default_factory=lambda: _env_bool("ENABLE_SPOT_FILTER", True)
+    )
+    # 单路命中低于该条数时，认为城市收敛过窄（可能是识别偏差），自动退回全库重试
+    spot_filter_min_hits: int = field(
+        default_factory=lambda: _env_int("SPOT_FILTER_MIN_HITS", 3)
+    )
+
     # ==================== 旧版商品配置（保留兼容） ====================
     item_name_high_confidence: float = field(
         default_factory=lambda: _env_float("ITEM_NAME_HIGH_CONFIDENCE", 0.7)

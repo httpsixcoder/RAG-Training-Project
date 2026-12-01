@@ -6,6 +6,7 @@
 
 ```
 EvaluationAndOptimization/
+├── qa_v2_10.csv              # v2 测试集：10 题，按景点组织（question/ground_truth/spot/source_doc）★推荐
 ├── qa_v1.csv                 # v1 测试集：20 题，5 类各 4 题（question/ground_truth/category/source_doc）
 ├── qa_v1_10.csv              # v1 的 10 题精简版（5 类各 2 题），快速验证用
 ├── datasets/                 # 前端上传的测试集（自动生成）
@@ -150,7 +151,7 @@ python ..\EvaluationAndOptimization\eval.py --tag v2
 
 起服务后打开 `http://127.0.0.1:8000/front/eval-local.html`（侧边栏只有「文档导入 / 检索对话 / RAGAS 评估」三个模块）：
 
-1. **上传测试集**：拖入或点击上传 CSV，必须含 `question`、`ground_truth` 两列，`category`、`source_doc` 可选；文件保存到 `datasets/`。
+1. **上传测试集**：拖入或点击上传 CSV，必须含 `question`、`ground_truth` 两列，`spot`（景点）、`source_doc` 可选；文件保存到 `datasets/`。
 2. **选条数与并发**：`全部 / 前 5 / 前 10 / 前 20`，并发建议 2（云端限流时改 1），点「开始评估」。
 3. **看运行状态**：六步进度（加载测试集 → 逐题跑 RAG → 准备评估器 → 计算指标 → 写明细 → 汇总）与实时日志，页面关掉不影响后台。
 4. **看结果**：五项指标卡、雷达图、指标分布（均值/中位数/最低/最高/达标率）、分类表现、逐题明细（展开看答案、标准答案、召回上下文），右上角可下载 CSV、切换历史运行对比。
@@ -202,7 +203,7 @@ python ..\EvaluationAndOptimization\eval.py --tag v2
 | 结果里 `need_clarify=1` | 问题里没识别出景点，被守卫短路了；检查问题是否带了地名 |
 | `trainRAG_chunks` 行数为 0 | Milvus 重启后集合元数据在但数据丢了（本机 2026-12-01 遇到过）。先确认容器 healthy，再跑 `python ..\EvaluationAndOptimization\tools\reimport_corpus.py` 重新导入 20 份语料 |
 | 页面没有结果 | 先在页面点「开始评估」，或跑过 `eval.py` 生成 `results/<时间戳>/result.csv` |
-| 上传测试集报"缺少必需列" | CSV 表头必须是 `question,ground_truth`（category、source_doc 可选） |
+| 上传测试集报"缺少必需列" | CSV 表头必须是 `question,ground_truth`（spot、source_doc 可选） |
 | 启动评估返回 409 | 同一时刻只允许一个评估，等它跑完或在运行状态里终止 |
 
 ---
@@ -234,6 +235,7 @@ Context Recall 0.633 | Answer Correctness 0.542
 
 ## 九、版本记录
 
-- **v1.1（本次）**：新增 `qa_v1_10.csv`（10 题精简集）与前端一键评估；结果改为 `results/<时间戳>/` 目录，`summary.json` 增加指标分布、分类、耗时与告警；`report.py` 默认取最近一次运行。
+- **v2（本次）**：语料改为「以景点为组织维度」——取消景点攻略/交通指南/美食推荐/酒店信息/线路推荐五个分类目录的检索作用，导入时按 `##` 小节（含 PDF 的「一、xxx」纯文本标题）切块并打 `city/spots/section` 标签，查询先按目的地收敛再检索；新增 `qa_v2_10.csv`（按景点组织的 10 题），`summary.json` 增加 `by_spot`。
+- **v1.1**：新增 `qa_v1_10.csv`（10 题精简集）与前端一键评估；结果改为 `results/<时间戳>/` 目录，`summary.json` 增加指标分布、分类、耗时与告警；`report.py` 默认取最近一次运行。
 - **v1**：20 题，覆盖景点/交通/美食/住宿/线路 5 类，按现有 20 份语料编写标准答案。
   指标作为基线，后续调 prompt / 检索参数 / 切块后同样跑这 20 题做对比。

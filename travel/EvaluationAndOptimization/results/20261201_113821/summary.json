@@ -1,0 +1,130 @@
+{
+  "run_id": "20261201_113821",
+  "generated_at": "2026-12-01 11:46:05",
+  "dataset": "qa_v1_10.csv",
+  "mode": "inproc",
+  "tag": "ui",
+  "result_file": "result.csv",
+  "samples": 10,
+  "elapsed_s": 464.4,
+  "metrics": {
+    "Faithfulness": 0.9293,
+    "Answer Relevancy": 0.8343,
+    "Context Precision": 0.91,
+    "Context Recall": 0.95,
+    "Answer Correctness": 0.5561
+  },
+  "metric_stats": {
+    "Faithfulness": {
+      "mean": 0.9293,
+      "median": 0.9643,
+      "min": 0.75,
+      "max": 1.0,
+      "pass_rate": 1.0,
+      "valid": 10
+    },
+    "Answer Relevancy": {
+      "mean": 0.8343,
+      "median": 0.8291,
+      "min": 0.6726,
+      "max": 0.9275,
+      "pass_rate": 0.9,
+      "valid": 10
+    },
+    "Context Precision": {
+      "mean": 0.91,
+      "median": 1.0,
+      "min": 0.5833,
+      "max": 1.0,
+      "pass_rate": 0.8,
+      "valid": 10
+    },
+    "Context Recall": {
+      "mean": 0.95,
+      "median": 1.0,
+      "min": 0.5,
+      "max": 1.0,
+      "pass_rate": 0.9,
+      "valid": 10
+    },
+    "Answer Correctness": {
+      "mean": 0.5561,
+      "median": 0.5712,
+      "min": 0.1718,
+      "max": 0.7309,
+      "pass_rate": 0.2,
+      "valid": 10
+    }
+  },
+  "by_category": {
+    "景点攻略": {
+      "samples": 2,
+      "metrics": {
+        "Faithfulness": 0.8428,
+        "Answer Relevancy": 0.8853,
+        "Context Precision": 1.0,
+        "Context Recall": 1.0,
+        "Answer Correctness": 0.5712
+      }
+    },
+    "交通指南": {
+      "samples": 2,
+      "metrics": {
+        "Faithfulness": 1.0,
+        "Answer Relevancy": 0.8715,
+        "Context Precision": 0.9187,
+        "Context Recall": 1.0,
+        "Answer Correctness": 0.6856
+      }
+    },
+    "美食推荐": {
+      "samples": 2,
+      "metrics": {
+        "Faithfulness": 0.9643,
+        "Answer Relevancy": 0.8101,
+        "Context Precision": 1.0,
+        "Context Recall": 1.0,
+        "Answer Correctness": 0.6072
+      }
+    },
+    "酒店信息": {
+      "samples": 2,
+      "metrics": {
+        "Faithfulness": 0.875,
+        "Answer Relevancy": 0.863,
+        "Context Precision": 0.7916,
+        "Context Recall": 1.0,
+        "Answer Correctness": 0.5129
+      }
+    },
+    "线路推荐": {
+      "samples": 2,
+      "metrics": {
+        "Faithfulness": 0.9643,
+        "Answer Relevancy": 0.7415,
+        "Context Precision": 0.8396,
+        "Context Recall": 0.75,
+        "Answer Correctness": 0.4036
+      }
+    }
+  },
+  "latency": {
+    "avg_s": 6.39,
+    "p95_s": 7.48,
+    "total_s": 63.9
+  },
+  "warnings": {
+    "empty_answer": 0,
+    "fallback": 0,
+    "need_clarify": 0,
+    "nan_metrics": 0
+  },
+  "weakest": {
+    "metric": "Answer Correctness",
+    "value": 0.5561
+  },
+  "strongest": {
+    "metric": "Context Recall",
+    "value": 0.95
+  }
+}

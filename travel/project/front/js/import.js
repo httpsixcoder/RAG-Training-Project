@@ -460,6 +460,16 @@
     return 'pdf';
   }
 
+  // 以景点为组织维度：显示识别出的目的地 + 景点，替代旧的「知识组 / 分类」列
+  function spotCell(doc) {
+    const city = doc.city || '';
+    const list = (Array.isArray(doc.spots) ? doc.spots : []).filter(function (x) { return x && x !== city; });
+    if (!city && !list.length) return '<span class="faint">识别中…</span>';
+    const shown = list.slice(0, 2).join('、');
+    const more = list.length > 2 ? ' +' + (list.length - 2) : '';
+    return esc(city || list[0]) + (shown ? '<span class="faint"> · ' + esc(shown) + more + '</span>' : '');
+  }
+
   function renderRecent(items, total) {
     const body = el('recent-body');
     el('recent-count').textContent = items.length ? '· 共 ' + (total != null ? total : items.length) + ' 条' : '';
@@ -474,7 +484,7 @@
         '<td><div class="doc-cell"><div class="file-ico ' + kind + '">' + kindLabel(kind) + '</div>' +
           '<span class="doc-name" title="' + esc(doc.doc_name) + '">' + esc(doc.doc_name) + '</span></div></td>' +
         '<td class="faint">' + esc((doc.doc_type || doc.file_ext || '').toUpperCase()) + '</td>' +
-        '<td>' + esc(doc.knowledge_group_name || '默认知识组') + '</td>' +
+        '<td>' + spotCell(doc) + '</td>' +
         '<td><span class="badge ' + s[0] + '" title="' + esc(doc.error_message || '') + '">' + esc(s[1]) + '</span></td>' +
         '<td class="num">' + (doc.chunk_count != null ? doc.chunk_count : '—') + '</td>' +
         '<td class="faint">' + u.fmtDateTime(doc.created_at) + '</td>' +

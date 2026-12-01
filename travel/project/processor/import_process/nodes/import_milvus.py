@@ -27,6 +27,7 @@ SCHEMA_FIELDS = (
     "chunk_id", "chunk_index", "page_no", "doc_id", "doc_name",
     "knowledge_group_id", "source_path", "type", "title", "parent_title",
     "file_title", "text", "content", "item_name", "doc_topic", "image_url",
+    "city", "spots", "section", "section_type",
     "dense_vector", "sparse_vector",
 )
 
@@ -96,6 +97,7 @@ class ImportMilvusNode(BaseNode):
     REQUIRED_FIELDS = (
         "chunk_id", "chunk_index", "page_no", "doc_id", "doc_name",
         "knowledge_group_id", "source_path", "type", "text", "content",
+        "city", "spots", "section", "section_type",
         "dense_vector", "sparse_vector",
     )
 

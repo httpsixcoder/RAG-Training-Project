@@ -19,6 +19,7 @@ from processor.query_process.config import QueryConfig
 from processor.query_process.state import QueryGraphState
 from prompt.query_prompt import SPOT_EXTRACT_SYSTEM_PROMPT, SPOT_EXTRACT_TEMPLATE
 from utils.client.ai_clients import AIClients
+from utils.spot_meta import cities_of
 
 _SPOT_SUFFIXES = (
     "古城", "古镇", "景区", "公园", "湖泊", "湖", "雪山", "山", "寺", "庙", "塔", "宫", "博物馆",
@@ -163,6 +164,7 @@ class ItemNameConfirmNode(BaseNode):
         return {
             "spots": spots,
             "item_names": list(spots),
+            "filter_cities": [],
             "rewritten_query": question,
             "need_clarify": True,
             "clarify_reason": reason,
@@ -170,6 +172,7 @@ class ItemNameConfirmNode(BaseNode):
             "recognition_stats": {
                 "source": source,
                 "spot_count": len(spots),
+                "filter_cities": [],
                 "need_clarify": True,
                 "clarify_reason": reason,
                 "error": error,
@@ -242,15 +245,19 @@ class ItemNameConfirmNode(BaseNode):
             return self._clarify(reason, rewritten or question, spots, source, error)
 
         self.logger.info(f"识别结果 spots={spots} rewritten={rewritten!r} source={source}")
+        # 把景区级地名折叠成文档级 city（鼓浪屿→厦门、丽江→云南），供检索收敛
+        filter_cities = cities_of(spots)
         return {
             "spots": spots,
             "item_names": list(spots),
+            "filter_cities": filter_cities,
             "rewritten_query": rewritten,
             "need_clarify": False,
             "clarify_reason": None,
             "recognition_stats": {
                 "source": source,
                 "spot_count": len(spots),
+                "filter_cities": filter_cities,
                 "need_clarify": False,
                 "error": error,
             },

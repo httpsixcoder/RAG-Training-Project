@@ -19,6 +19,9 @@
     .el-drop .ico svg { width: 20px; height: 20px; }
     .el-drop h3 { font-size: 13.5px; font-weight: 650; }
     .el-drop p { font-size: 11.5px; color: var(--faint); }
+    /* 列名徽标：app.css 里的规则挂在 .dropzone 下，这里容器是 .el-drop，需要单独声明 */
+    .el-drop .dz-types { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; margin-top: 10px; }
+    .el-drop .dz-types span { font-size: 10.5px; padding: 2px 8px; border-radius: 999px; background: #fff; border: 1px solid var(--line); color: var(--muted); }
 
     .el-setup { display: grid; grid-template-columns: minmax(240px, 0.85fr) minmax(300px, 1.15fr); gap: 18px; }
     @media (max-width: 900px) { .el-setup { grid-template-columns: 1fr; } }
@@ -115,7 +118,7 @@
           <h2>① 测试集</h2>
           <span class="count" id="ds-count">—</span>
         </div>
-        <p class="card-sub">CSV 必须包含 question、ground_truth 两列；category、source_doc 可选，带上就能看分类表现。</p>
+        <p class="card-sub">CSV 必须包含 question、ground_truth 两列；spot（景点）、source_doc 可选，带上就能看景点表现。</p>
 
         <div class="el-setup">
           <div class="el-drop" id="ds-drop" tabindex="0" role="button" aria-label="上传 CSV 测试集">
@@ -124,7 +127,7 @@
             </div>
             <h3>拖入或点击上传测试集</h3>
             <p>CSV · ≤4MB · UTF-8 / GBK 均可</p>
-            <div class="dz-types"><span>question</span><span>ground_truth</span><span>category</span></div>
+            <div class="dz-types"><span>question</span><span>ground_truth</span><span>spot</span></div>
           </div>
           <input type="file" id="ds-file" accept=".csv,text/csv" hidden>
 

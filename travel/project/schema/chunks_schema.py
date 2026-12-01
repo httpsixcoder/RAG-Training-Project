@@ -40,11 +40,17 @@ class ChunksSchemaCreate(ChunksSchemaBase):
             "doc_id", "doc_name", "knowledge_group_id", "source_path",
             "type", "title", "parent_title", "file_title", "text",
             "content", "item_name", "doc_topic", "image_url",
+            # 以景点为组织维度的新增字段
+            "city", "spots", "section", "section_type",
         )
         for name in text_fields:
             max_len = 64 if name in {"doc_id", "knowledge_group_id"} else 2048
-            if name in {"text", "content", "item_name", "doc_topic"}:
+            if name in {"text", "content", "item_name", "doc_topic", "spots"}:
                 max_len = self.max_varchar_length
+            if name in {"city", "section_type"}:
+                max_len = 64
+            if name == "section":
+                max_len = 512
             schema.add_field(field_name=name, datatype=DataType.VARCHAR, max_length=max_len)
 
         schema.add_field(field_name="dense_vector", datatype=DataType.FLOAT_VECTOR, dim=self.dense_dim)

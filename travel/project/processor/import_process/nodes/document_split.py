@@ -18,6 +18,7 @@ from processor.import_process.base import BaseNode, setup_logging
 from processor.import_process.exceptions import ValidationError
 from processor.import_process.state import ImportGraphState
 from utils.markdown_util import MarkdownTableLinearizer
+from utils.spot_meta import classify_section, clean_section_title, is_numbered_heading
 
 
 class DocumentSplitNode(BaseNode):
@@ -95,6 +96,14 @@ class DocumentSplitNode(BaseNode):
                     "title_content": stripped,
                     "title_index": index,
                 })
+            elif not in_code_block and is_numbered_heading(stripped):
+                # PDF/MinerU 转出的 md 用「一、蜈支洲岛」这种纯文本小节标题，
+                # 不识别就会整篇变成一个大块，把多个景点混在一起
+                title_dict_list.append({
+                    "title_level": 2,
+                    "title_content": stripped,
+                    "title_index": index,
+                })
 
         if not title_dict_list:
             self.logger.warning("文档无标题，按整篇作为一个章节处理")
@@ -142,7 +151,7 @@ class DocumentSplitNode(BaseNode):
         split_chunks: list[dict[str, Any]] = []
         for chunk in title_chunks:
             split_chunks.extend(self.split_long_chunks(chunk, max_len, max_title_len, overlap))
-        return self.merge_short_chunks(split_chunks, min_len)
+        return self.drop_noise_chunks(split_chunks, min_len)
 
     def split_long_chunks(self, temp_chunk: dict[str, Any], max_len: int, max_title_len: int,
                           overlap: int) -> list[dict[str, Any]]:
@@ -175,21 +184,24 @@ class DocumentSplitNode(BaseNode):
             for index, text in enumerate(pieces)
         ]
 
-    def merge_short_chunks(self, chunks: list[dict[str, Any]], min_len: int) -> list[dict[str, Any]]:
-        if not chunks:
-            return []
+    def drop_noise_chunks(self, chunks: list[dict[str, Any]], min_len: int) -> list[dict[str, Any]]:
+        """不再跨小节合并：每个景点小节独立成块，只丢掉纯结构性噪声。
+
+        旧实现（merge_short_chunks）会把不足 min_len 的小节与下一节拼在一起，
+        于是「鼓浪屿」和「岛内点位」落进同一个 chunk，检索时无法只取某一个景点，
+        这也是按景点收敛失效的直接原因。
+        """
         result: list[dict[str, Any]] = []
-        current = dict(chunks[0])
-        for chunk in chunks[1:]:
-            if (chunk.get("parent_title") == current.get("parent_title")
-                    and len(current.get("body", "")) < min_len):
-                current["body"] = current.get("body", "").rstrip() + "\n\n" + chunk.get("body", "").lstrip()
-                current["title"] = current.get("parent_title", "")
-            else:
-                result.append(current)
-                current = dict(chunk)
-        result.append(current)
-        return result
+        for chunk in chunks:
+            body = (chunk.get("body") or "").strip()
+            section_type = classify_section(chunk.get("title") or "")
+            # 元数据 / 目录 / 要点只承载结构性信息，正文很短时没有检索价值
+            if section_type == "overview" and len(body) < 300:
+                continue
+            if len(body) < 40 and not chunk.get("part"):
+                continue
+            result.append(chunk)
+        return result or chunks
 
     def _assemble_chunks(self, state: ImportGraphState, legal_chunks: list[dict[str, Any]],
                          md_content: str) -> list[dict[str, Any]]:
@@ -200,12 +212,20 @@ class DocumentSplitNode(BaseNode):
 
         final_chunks: list[dict[str, Any]] = []
         for temp_chunk in legal_chunks:
-            title = temp_chunk.get("title") or doc_name
+            raw_title = temp_chunk.get("title") or doc_name
+            # 「## 二、岛内点位」→「岛内点位」，去掉 # 号与序号，避免噪声进入向量
+            section = clean_section_title(raw_title) or doc_name
+            section_type = classify_section(raw_title)
             body = temp_chunk.get("body", "")
             # 页码要基于原始 body 估算（含 <!-- page N --> 标记），之后再剥离注释
             page_no = self._estimate_page_no(md_content, body)
             body = re.sub(r"<!--.*?-->", "", body, flags=re.S).strip()
-            content = f"{title.rstrip()}\n\n{body.lstrip()}"
+            # body 首行就是标题本身，去重后正文更干净，rerank 打分也更稳
+            body_lines = body.split("\n")
+            if body_lines and (body_lines[0].lstrip().startswith("#")
+                               or is_numbered_heading(body_lines[0])):
+                body = "\n".join(body_lines[1:]).strip()
+            content = f"{section}\n\n{body.lstrip()}"
             index = len(final_chunks)
             final_chunks.append({
                 "chunk_id": f"{doc_id}:{index}",
@@ -216,8 +236,10 @@ class DocumentSplitNode(BaseNode):
                 "source_path": source_path,
                 "type": "text",
                 "page_no": page_no,
-                "title": title,
-                "parent_title": temp_chunk.get("parent_title", ""),
+                "title": section,
+                "section": section,
+                "section_type": section_type,
+                "parent_title": clean_section_title(temp_chunk.get("parent_title", "") or ""),
                 "file_title": temp_chunk.get("file_title", ""),
                 "content": content,
                 "text": content,

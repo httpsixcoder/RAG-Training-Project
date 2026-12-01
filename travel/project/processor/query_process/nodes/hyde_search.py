@@ -20,6 +20,7 @@ from utils.client.ai_clients import AIClients
 from utils.client.storage_clients import StorageClients
 from utils.embedding_util import generate_bge_m3_hybrid_vectors
 from utils.milvus_util import create_hybrid_search_requests, execute_hybrid_search_query
+from utils.spot_meta import build_city_expr
 
 
 class HyDeSearchNode(BaseNode):
@@ -69,36 +70,69 @@ class HyDeSearchNode(BaseNode):
             milvus = self._milvus_client or state.get("_milvus_client") or StorageClients.get_milvus_client()
             vectors = generate_bge_m3_hybrid_vectors(ef, [content], is_query=True)
 
-            expr, expr_params = None, None
+            base_expr, expr_params = None, None
             if state.get("knowledge_group_id"):
-                expr, expr_params = "knowledge_group_id == {gid}", {"gid": str(state["knowledge_group_id"])}
+                base_expr, expr_params = "knowledge_group_id == {gid}", {"gid": str(state["knowledge_group_id"])}
 
             # HyDE 路同样固定取前 N 条，与混合检索保持同口径
             limit = max(1, min(
                 int((state.get("options") or {}).get("top_k") or self.config.hyde_search_limit),
                 int(self.config.hyde_search_limit),
             ))
-            requests = create_hybrid_search_requests(
-                dense_vector=vectors["dense"][0],
-                sparse_vector=vectors["sparse"][0],
-                expr=expr,
-                expr_params=expr_params,
-                limit=limit,
-            )
-            result = execute_hybrid_search_query(
-                milvus_client=milvus,
-                collection_name=self.config.chunks_collection,
-                search_requests=requests,
-                limit=limit,
-                output_fields=[
-                    "chunk_id", "doc_id", "doc_name", "page_no", "source_path",
-                    "type", "text", "content", "title", "image_url", "knowledge_group_id",
-                ],
-            )
-            groups = result if isinstance(result, list) else []
-            hits = groups[0] if groups and isinstance(groups[0], list) else groups
-            candidates = [normalize_hit(hit, "hyde", rank) for rank, hit in enumerate(hits or [], start=1)]
-            candidates = [c for c in candidates if c.get("text") or c.get("chunk_id")]
+
+            # 与向量路共用同一套景点收敛口径，避免两路范围不一致导致 RRF 打架
+            cities = list(state.get("filter_cities") or [])
+            city_expr = build_city_expr(cities) if (
+                cities and getattr(self.config, "enable_spot_filter", True)
+            ) else ""
+            min_hits = int(getattr(self.config, "spot_filter_min_hits", 3))
+
+            def _search(use_city_filter: bool) -> list[dict[str, Any]]:
+                expr = base_expr
+                if use_city_filter and city_expr:
+                    expr = f"({expr}) and {city_expr}" if expr else city_expr
+                requests = create_hybrid_search_requests(
+                    dense_vector=vectors["dense"][0],
+                    sparse_vector=vectors["sparse"][0],
+                    expr=expr,
+                    expr_params=expr_params,
+                    limit=limit,
+                )
+                result = execute_hybrid_search_query(
+                    milvus_client=milvus,
+                    collection_name=self.config.chunks_collection,
+                    search_requests=requests,
+                    limit=limit,
+                    output_fields=[
+                        "chunk_id", "doc_id", "doc_name", "page_no", "source_path",
+                        "type", "text", "content", "title", "image_url", "knowledge_group_id",
+                        "city", "spots", "section", "section_type",
+                    ],
+                )
+                groups = result if isinstance(result, list) else []
+                hits = groups[0] if groups and isinstance(groups[0], list) else groups
+                items = [
+                    normalize_hit(hit, "hyde", rank)
+                    for rank, hit in enumerate(hits or [], start=1)
+                ]
+                return [c for c in items if c.get("text") or c.get("chunk_id")]
+
+            filtered = bool(city_expr)
+            candidates = _search(filtered)
+            stats["spot_filter"] = {"applied": filtered, "degraded": False, "cities": cities}
+            if filtered and len(candidates) < min_hits:
+                fallback = _search(False)
+                seen = {c.get("chunk_id") for c in candidates}
+                candidates += [c for c in fallback if c.get("chunk_id") not in seen]
+                candidates = candidates[:limit]
+                for idx, item in enumerate(candidates, start=1):
+                    item["rank"] = idx
+                stats["spot_filter"].update({
+                    "degraded": True,
+                    "reason": "too_few_hits",
+                    "filtered_hits": len(seen),
+                })
+
             stats["candidate_count"] = len(candidates)
             stats["hyde_answer_preview"] = hyde_answer[:120]
             return {"hyde_embedding_chunks": candidates, "hyde_stats": stats}

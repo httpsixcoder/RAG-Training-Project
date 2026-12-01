@@ -55,7 +55,7 @@ METRIC_COLUMNS = {
     "answer_correctness": "Answer Correctness",
 }
 CORE_COLUMNS = ["question", "contexts", "answer", "ground_truth", *METRIC_COLUMNS.values()]
-EXTRA_COLUMNS = ["category", "source_doc", "latency_ms", "fallback", "need_clarify"]
+EXTRA_COLUMNS = ["spot", "category", "source_doc", "latency_ms", "fallback", "need_clarify"]
 ALL_COLUMNS = CORE_COLUMNS + EXTRA_COLUMNS
 
 
@@ -63,7 +63,7 @@ ALL_COLUMNS = CORE_COLUMNS + EXTRA_COLUMNS
 # step_1：加载评估测试集
 # --------------------------------------------------------------------------
 def step_1_load_dataset(csv_path: Path, limit: int | None = None) -> list[dict[str, str]]:
-    """读取 CSV 并校验必需列，保留原始顺序；category / source_doc 可选。"""
+    """读取 CSV 并校验必需列，保留原始顺序；spot / category / source_doc 可选。"""
     if not csv_path.exists():
         raise FileNotFoundError(f"测试集不存在：{csv_path}")
     if limit is not None and limit < 1:
@@ -85,6 +85,7 @@ def step_1_load_dataset(csv_path: Path, limit: int | None = None) -> list[dict[s
             samples.append({
                 "question": question,
                 "ground_truth": ground_truth,
+                "spot": (row.get("spot") or "").strip(),
                 "category": (row.get("category") or "").strip(),
                 "source_doc": (row.get("source_doc") or "").strip(),
             })
@@ -337,6 +338,7 @@ def step_5_save_results(records: list[dict[str, Any]], scores: list[dict[str, fl
                 value = float("nan")
             row[column] = round(value, 4) if math.isfinite(value) else float("nan")
         row.update({
+            "spot": record.get("spot", ""),
             "category": record.get("category", ""),
             "source_doc": record.get("source_doc", ""),
             "latency_ms": record.get("latency_ms", 0),
@@ -417,6 +419,8 @@ def step_6_write_summary(rows: list[dict[str, Any]], output_csv: Path,
         "elapsed_s": round(elapsed_s, 1),
         "metrics": metrics,
         "metric_stats": {col: _metric_stats(values) for col, values in metric_values.items()},
+        "by_spot": {},
+        # 兼容旧前端字段名，内容与 by_spot 相同
         "by_category": {},
         "latency": {
             "avg_s": round(sum(latencies) / len(latencies), 2) if latencies else 0,
@@ -437,14 +441,17 @@ def step_6_write_summary(rows: list[dict[str, Any]], output_csv: Path,
         "strongest": {"metric": strongest[0], "value": strongest[1]} if strongest else None,
     }
 
-    categories: dict[str, list[dict[str, Any]]] = {}
+    # 以景点（spot）为组织维度；旧测试集只带 category 时自动降级
+    groups: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
-        categories.setdefault(row.get("category") or "未分类", []).append(row)
-    for name, items in categories.items():
-        summary["by_category"][name] = {
+        key = row.get("spot") or row.get("category") or "未标注"
+        groups.setdefault(key, []).append(row)
+    for name, items in groups.items():
+        summary["by_spot"][name] = {
             "samples": len(items),
             "metrics": {col: _mean([r[col] for r in items]) for col in METRIC_COLUMNS.values()},
         }
+    summary["by_category"] = summary["by_spot"]
 
     json_path = output_csv.with_name("summary.json")
     json_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -156,6 +156,9 @@ def _dataset_info(path: Path) -> dict[str, Any]:
                   and (r.get("ground_truth") or "").strip()]
         info["columns"] = fields
         info["samples"] = len(usable)
+        # 以景点为组织维度；旧测试集只有 category 时用它兜底
+        info["spots"] = sorted({(r.get("spot") or "").strip() for r in usable
+                                if (r.get("spot") or "").strip()})
         info["categories"] = sorted({(r.get("category") or "").strip() for r in usable
                                      if (r.get("category") or "").strip()})
         missing = [c for c in ("question", "ground_truth") if c not in fields]
@@ -338,18 +341,21 @@ def _summarize_rows(rows: list[dict[str, str]]) -> dict[str, Any]:
     """没有 summary.json 时的兜底：直接从 CSV 聚合。"""
     grouped: dict[str, list[dict[str, str]]] = {}
     for row in rows:
-        grouped.setdefault(row.get("category") or "未分类", []).append(row)
+        grouped.setdefault(row.get("spot") or row.get("category") or "未标注", []).append(row)
+    by_spot = {
+        name: {
+            "samples": len(items),
+            "metrics": {m: _mean([_to_float(r.get(m)) for r in items]) for m in METRICS},
+        }
+        for name, items in grouped.items()
+    }
     return {
         "samples": len(rows),
         "metrics": {name: _mean([_to_float(r.get(name)) for r in rows]) for name in METRICS},
         "metric_stats": {},
-        "by_category": {
-            name: {
-                "samples": len(items),
-                "metrics": {m: _mean([_to_float(r.get(m)) for r in items]) for m in METRICS},
-            }
-            for name, items in grouped.items()
-        },
+        "by_spot": by_spot,
+        # 兼容旧前端字段名
+        "by_category": by_spot,
         "warnings": {},
         "latency": {},
         "generated_at": "",
@@ -372,6 +378,7 @@ def _detail_items(rows: list[dict[str, str]], limit: int, context_chars: int) ->
             "answer": row.get("answer", ""),
             "ground_truth": row.get("ground_truth", ""),
             "contexts": [str(c)[: max(200, context_chars)] for c in contexts],
+            "spot": row.get("spot", "") or row.get("category", ""),
             "category": row.get("category", ""),
             "source_doc": row.get("source_doc", ""),
             "latency_ms": int(_to_float(row.get("latency_ms")) or 0),

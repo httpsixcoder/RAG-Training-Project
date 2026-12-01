@@ -53,10 +53,14 @@ def _context_text(docs: list[dict[str, Any]], budget: int) -> str:
     blocks: list[str] = []
     used = 0
     for index, doc in enumerate([*local, *web], start=1):
-        source = doc.get("doc_name") or "资料"
+        # 只保留文件名 + 小节名：不再把「景点攻略/交通指南」这类分类目录带进上下文，
+        # 分类前缀对回答问题没有帮助，反而会干扰模型对来源优先级的判断
+        source = str(doc.get("doc_name") or "资料").rsplit("/", 1)[-1]
+        section = str(doc.get("section") or "").strip()
+        title = f"{source} · {section}" if section and section not in source else source
         page = doc.get("page_no")
         tag = "（网络）" if str(doc.get("type") or "").lower() == "web" else ""
-        header = f"[{index}] {source}{tag}" + (f"（第{page}页）" if page else "")
+        header = f"[{index}] {title}{tag}" + (f"（第{page}页）" if page else "")
         text = clean_chunk_text(str(doc.get("text") or doc.get("content") or "").strip())
         block = f"{header}\n{text}"
         if used + len(block) > budget:

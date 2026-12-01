@@ -105,7 +105,7 @@
     if (!ds) { box.innerHTML = ''; return; }
     box.innerHTML =
       '<span>样本 <b>' + ds.samples + '</b> 条</span>' +
-      '<span>分类 <b>' + esc(ds.categories.length ? ds.categories.join(' / ') : '未分类') + '</b></span>' +
+      '<span>景点 <b>' + esc((ds.spots || []).length ? ds.spots.join(' / ') : '未标注') + '</b></span>' +
       '<span>来源 <b>' + (ds.source === 'uploaded' ? '已上传' : '内置') + '</b></span>' +
       '<span>列 <b>' + esc((ds.columns || []).join(', ')) + '</b></span>' +
       (ds.valid ? '' : '<span class="warn">' + esc(ds.error || '测试集不可用') + '</span>') +
@@ -312,8 +312,8 @@
     return '<div class="el-panel"><h3>五项指标雷达</h3><div class="el-chart" id="el-radar"></div></div>';
   }
 
-  function categoryBlock(summary) {
-    const by = summary.by_category || {};
+  function spotBlock(summary) {
+    const by = summary.by_spot || summary.by_category || {};
     const names = Object.keys(by);
     if (!names.length) return '';
 
@@ -343,11 +343,11 @@
       return '<tr><td>' + esc(name) + '</td><td class="num">' + (item.samples || 0) + '</td>' + cells + '</tr>';
     }).join('');
 
-    return '<div class="el-section"><h2>分类表现</h2>' +
+    return '<div class="el-section"><h2>景点表现</h2>' +
       '<div class="el-grid2">' +
-        '<div class="el-panel"><h3>分类均分</h3><div class="el-catbars">' + bars + '</div></div>' +
-        '<div class="el-panel"><h3>分类 × 指标</h3><div style="overflow:auto"><table class="el-table">' +
-          '<thead><tr><th>分类</th><th>样本</th>' + head + '</tr></thead><tbody>' + rows + '</tbody>' +
+        '<div class="el-panel"><h3>景点均分</h3><div class="el-catbars">' + bars + '</div></div>' +
+        '<div class="el-panel"><h3>景点 × 指标</h3><div style="overflow:auto"><table class="el-table">' +
+          '<thead><tr><th>景点</th><th>样本</th>' + head + '</tr></thead><tbody>' + rows + '</tbody>' +
         '</table></div></div>' +
       '</div></div>';
   }
@@ -371,7 +371,7 @@
       return '<tr>' +
           '<td class="num">' + item.index + '</td>' +
           '<td><div class="el-q">' + esc(item.question) + '</div>' +
-            '<div class="el-meta">' + esc(item.category || '未分类') + ' · ' + esc(item.source_doc || '-') +
+            '<div class="el-meta">' + esc(item.spot || item.category || '未标注') + ' · ' + esc(item.source_doc || '-') +
             (flags.length ? ' · ' + esc(flags.join(' / ')) : '') + '</div></td>' +
           cells +
           '<td class="num">' + (item.latency_ms / 1000).toFixed(1) + 's</td></tr>' +
@@ -429,7 +429,7 @@
       '</div>' +
       metricCards(metrics) +
       '<div class="el-grid2">' + radarPanel(summary) + statsPanel(summary, items) + '</div>' +
-      categoryBlock(summary) +
+      spotBlock(summary) +
       '<div class="el-section"><h2>逐题明细</h2>' +
         '<div style="overflow:auto"><table class="el-table"><thead><tr>' +
           '<th>#</th><th>问题</th>' + head + '<th>耗时</th>' +
