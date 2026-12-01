@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# model 模型
+./travel/project/
+./travel/project/temp-files/*
+./travel/project/temp-data/*
+./
+# 测试数据
+./travel/test/
