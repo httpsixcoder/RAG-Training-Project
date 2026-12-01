@@ -2,8 +2,9 @@
 """把评估结果 CSV 渲染成离线 HTML 报告。
 
 用法：
-    python report.py                       # 自动取 results/result_v1_latest.csv
-    python report.py --result results/result_v1_20261201_100124.csv
+    python report.py                       # 自动取 results/ 下最近一次运行的 result.csv
+    python report.py --result results/20261201_103612            # 也可以直接给运行目录
+    python report.py --result results/20261201_103612/result.csv
     python report.py --result xxx.csv --out results/report.html
 
 产物：同目录下 report_<时间戳>.html + 同名 .summary.json
@@ -242,15 +243,37 @@ def build_html(path: Path, rows: list[dict[str, Any]]) -> str:
 </html>"""
 
 
+def latest_result() -> Path | None:
+    """优先取最新时间戳目录里的 result.csv，其次兼容旧的 result_*.csv。"""
+    if not RESULT_DIR.exists():
+        return None
+    runs = [d for d in RESULT_DIR.iterdir()
+            if d.is_dir() and (d / "result.csv").exists()]
+    if runs:
+        return max(runs, key=lambda p: p.stat().st_mtime) / "result.csv"
+    legacy = list(RESULT_DIR.glob("result_*.csv"))
+    if legacy:
+        return max(legacy, key=lambda p: p.stat().st_mtime)
+    return None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="把评估结果 CSV 渲染为 HTML 报告")
-    parser.add_argument("--result", default="", help="结果 CSV，默认取 results/result_v1_latest.csv")
-    parser.add_argument("--out", default="", help="输出 HTML 路径，默认 results/report_<源文件名>.html")
+    parser.add_argument("--result", default="", help="结果 CSV 或运行目录，默认取最新一次运行")
+    parser.add_argument("--out", default="", help="输出 HTML 路径，默认与结果同目录 report_<源文件名>.html")
     args = parser.parse_args()
 
-    path = Path(args.result) if args.result else RESULT_DIR / "result_v1_latest.csv"
-    if not path.is_absolute():
-        path = (EVAL_DIR / path).resolve()
+    if args.result:
+        path = Path(args.result)
+        if not path.is_absolute():
+            path = (EVAL_DIR / path).resolve()
+        if path.is_dir():
+            path = path / "result.csv"
+    else:
+        path = latest_result()
+        if path is None:
+            raise SystemExit(f"还没有可用的评估结果，先运行 eval.py（目录：{RESULT_DIR}）")
+
     if not path.exists():
         raise SystemExit(f"结果文件不存在：{path}")
 

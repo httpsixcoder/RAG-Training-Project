@@ -10,10 +10,16 @@
     step_5_save_results   四要素 + 五指标写入 CSV
     step_6_write_summary  汇总均值 / 分类均值，写 JSON 并追加历史
 
+产物目录（每次运行一个，目录名即时间戳）：
+    results/<YYYYmmdd_HHMMSS>/
+        result.csv      四要素 + 五指标逐题明细
+        summary.json    汇总（前端与报告直接读）
+
 用法：
     cd travel/project
     .\\.venv\\Scripts\\python.exe ..\\EvaluationAndOptimization\\eval.py --limit 2
     .\\.venv\\Scripts\\python.exe ..\\EvaluationAndOptimization\\eval.py
+    .\\.venv\\Scripts\\python.exe ..\\EvaluationAndOptimization\\eval.py --dataset ..\\EvaluationAndOptimization\\qa_v1_10.csv
 
 依赖：项目原有依赖 + ragas（见 requirements-eval.txt）。
 """
@@ -358,16 +364,65 @@ def _mean(values: list[float]) -> float | None:
     return round(sum(usable) / len(usable), 4) if usable else None
 
 
+def _percentile(values: list[float], ratio: float) -> float | None:
+    usable = sorted(v for v in values if isinstance(v, (int, float)) and math.isfinite(v))
+    if not usable:
+        return None
+    pos = (len(usable) - 1) * ratio
+    low, high = math.floor(pos), math.ceil(pos)
+    if low == high:
+        return usable[low]
+    return usable[low] + (usable[high] - usable[low]) * (pos - low)
+
+
+def _metric_stats(values: list[float]) -> dict[str, Any] | None:
+    """单个指标的分布信息，给前端"详细参数"表用；全部 NaN 时返回 None。"""
+    usable = sorted(v for v in values if isinstance(v, (int, float)) and math.isfinite(v))
+    if not usable:
+        return None
+    count = len(usable)
+    middle = count // 2
+    median = usable[middle] if count % 2 else (usable[middle - 1] + usable[middle]) / 2
+    return {
+        "mean": round(sum(usable) / count, 4),
+        "median": round(median, 4),
+        "min": round(usable[0], 4),
+        "max": round(usable[-1], 4),
+        # 0.7 是经验达标线：低于它通常意味着该题需要人工看一眼
+        "pass_rate": round(sum(1 for v in usable if v >= 0.7) / count, 4),
+        "valid": count,
+    }
+
+
 def step_6_write_summary(rows: list[dict[str, Any]], output_csv: Path,
-                         elapsed_s: float) -> dict[str, Any]:
-    """按总体与 category 汇总五项指标，写 JSON 并追加一行到 history.csv。"""
+                         elapsed_s: float, meta: dict[str, Any] | None = None) -> dict[str, Any]:
+    """按总体与 category 汇总五项指标，写 summary.json 并追加一行到 history.csv。"""
+    meta = dict(meta or {})
+    metric_values = {col: [r[col] for r in rows] for col in METRIC_COLUMNS.values()}
+    metrics = {col: _mean(values) for col, values in metric_values.items()}
+
+    latencies = [float(r.get("latency_ms") or 0) / 1000 for r in rows]
+    ranked = [(name, value) for name, value in metrics.items() if value is not None]
+    weakest = min(ranked, key=lambda kv: kv[1]) if ranked else None
+    strongest = max(ranked, key=lambda kv: kv[1]) if ranked else None
+
     summary: dict[str, Any] = {
+        "run_id": output_csv.parent.name,
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "dataset": str(output_csv.name),
+        "dataset": meta.get("dataset") or "",
+        "mode": meta.get("mode") or "inproc",
+        "tag": meta.get("tag") or "",
+        "result_file": output_csv.name,
         "samples": len(rows),
         "elapsed_s": round(elapsed_s, 1),
-        "metrics": {col: _mean([r[col] for r in rows]) for col in METRIC_COLUMNS.values()},
+        "metrics": metrics,
+        "metric_stats": {col: _metric_stats(values) for col, values in metric_values.items()},
         "by_category": {},
+        "latency": {
+            "avg_s": round(sum(latencies) / len(latencies), 2) if latencies else 0,
+            "p95_s": round(_percentile(latencies, 0.95) or 0, 2),
+            "total_s": round(sum(latencies), 1),
+        },
         "warnings": {
             "empty_answer": sum(1 for r in rows if not str(r.get("answer") or "").strip()),
             "fallback": sum(1 for r in rows if r.get("fallback")),
@@ -378,7 +433,10 @@ def step_6_write_summary(rows: list[dict[str, Any]], output_csv: Path,
                        for col in METRIC_COLUMNS.values())
             ),
         },
+        "weakest": {"metric": weakest[0], "value": weakest[1]} if weakest else None,
+        "strongest": {"metric": strongest[0], "value": strongest[1]} if strongest else None,
     }
+
     categories: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         categories.setdefault(row.get("category") or "未分类", []).append(row)
@@ -388,7 +446,7 @@ def step_6_write_summary(rows: list[dict[str, Any]], output_csv: Path,
             "metrics": {col: _mean([r[col] for r in items]) for col in METRIC_COLUMNS.values()},
         }
 
-    json_path = output_csv.with_suffix(".summary.json")
+    json_path = output_csv.with_name("summary.json")
     json_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
 
     history_path = RESULT_DIR / "history.csv"
@@ -396,9 +454,10 @@ def step_6_write_summary(rows: list[dict[str, Any]], output_csv: Path,
     with history_path.open("a", encoding="utf-8-sig", newline="") as fh:
         writer = csv.writer(fh)
         if is_new:
-            writer.writerow(["time", "dataset", "samples", *METRIC_COLUMNS.values(), "elapsed_s"])
+            writer.writerow(["time", "run_id", "dataset", "samples",
+                             *METRIC_COLUMNS.values(), "elapsed_s"])
         writer.writerow([
-            summary["generated_at"], output_csv.name, summary["samples"],
+            summary["generated_at"], summary["run_id"], summary["dataset"], summary["samples"],
             *[summary["metrics"][c] if summary["metrics"][c] is not None else "" for c in METRIC_COLUMNS.values()],
             summary["elapsed_s"],
         ])
@@ -431,7 +490,8 @@ def main() -> None:
     parser.add_argument("--llm-model", default=None, help="评估用 LLM，默认取 LLM_DEFAULT_MODEL")
     parser.add_argument("--workers", type=int, default=2, help="ragas 并发数，云端限流就调成 1")
     parser.add_argument("--timeout", type=int, default=180, help="单个指标调用超时（秒）")
-    parser.add_argument("--tag", default="v1", help="结果文件标签，如 v1 / v2")
+    parser.add_argument("--tag", default="v1", help="结果标签，写进 summary 便于区分调优版本")
+    parser.add_argument("--out-dir", default="", help="结果目录；默认 results/<时间戳>/")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -450,12 +510,16 @@ def main() -> None:
     scores = step_4_evaluate(records, llm, embeddings, args.workers, args.timeout)
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    output = RESULT_DIR / f"result_{args.tag}_{stamp}.csv"
+    if args.out_dir:
+        run_dir = Path(args.out_dir).resolve()
+    else:
+        run_dir = RESULT_DIR / stamp
+        if run_dir.exists() and any(run_dir.iterdir()):
+            # 同一秒内重复启动：加毫秒后缀，避免两次结果互相覆盖
+            run_dir = RESULT_DIR / f"{stamp}_{int(time.time() * 1000) % 1000:03d}"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    output = run_dir / "result.csv"
     step_5_save_results(records, scores, output)
-
-    # 同时刷新一份 latest，便于前端/报告固定读取
-    latest = RESULT_DIR / f"result_{args.tag}_latest.csv"
-    latest.write_bytes(output.read_bytes())
 
     with output.open("r", encoding="utf-8-sig", newline="") as fh:
         rows = list(csv.DictReader(fh))
@@ -469,15 +533,17 @@ def main() -> None:
         row["fallback"] = str(row.get("fallback", "")).strip() in {"1", "True", "true"}
         row["need_clarify"] = str(row.get("need_clarify", "")).strip() in {"1", "True", "true"}
 
-    summary = step_6_write_summary(rows, output, time.time() - started)
+    summary = step_6_write_summary(rows, output, time.time() - started, meta={
+        "dataset": dataset_path.name,
+        "mode": args.mode,
+        "tag": args.tag,
+    })
 
-    # latest 也要带一份同名 summary，否则前端读 result_v1_latest.csv 时拿不到分类与耗时
-    latest_summary = latest.with_name(latest.stem + ".summary.json")
-    latest_summary.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     print("\n===== 评估完成 =====")
     print(f"样本数 : {summary['samples']}")
-    print(f"结果   : {output}")
-    print(f"汇总   : {output.with_suffix('.summary.json')}")
+    print(f"目录   : {run_dir}")
+    print(f"明细   : {output}")
+    print(f"汇总   : {run_dir / 'summary.json'}")
     for name, value in summary["metrics"].items():
         print(f"  {name:20s} {value if value is not None else 'NaN'}")
 

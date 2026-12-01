@@ -1,0 +1,17 @@
+{
+  "id": "20261201_105008",
+  "status": "done",
+  "dataset": "qa_v1_10.csv",
+  "dataset_name": "qa_v1_10.csv",
+  "samples": 10,
+  "limit": 10,
+  "workers": 1,
+  "tag": "ui",
+  "mode": "inproc",
+  "embedding": "cloud",
+  "started_at": "2026-12-01 10:50:08",
+  "finished_at": "2026-12-01 11:07:42",
+  "exit_code": 0,
+  "error": "",
+  "pid": 24396
+}

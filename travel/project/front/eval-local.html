@@ -3,37 +3,95 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>评估报告 · 旅游 RAG 知识库</title>
+  <title>RAGAS 评估 · 旅游 RAG 知识库</title>
   <link rel="stylesheet" href="css/app.css">
   <style>
-    /* 本页专用：离线 ragas 结果看板（前缀 el- 避免污染全局样式） */
-    .el-toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
-    .el-toolbar .field { min-width: 260px; }
-    .el-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin: 18px 0; }
-    .el-metric { background: var(--surface, #fff); border: 1px solid var(--line, #e5e8ef); border-radius: 14px; padding: 14px 16px; }
-    .el-metric .name { font-size: 12px; color: #6b7488; }
-    .el-metric .value { font-size: 28px; font-weight: 700; line-height: 1.25; }
-    .el-metric .key { font-size: 10px; color: #a7aebd; }
-    .el-bars { display: grid; gap: 10px; }
-    .el-bar { display: grid; grid-template-columns: 150px 1fr 52px; gap: 10px; align-items: center; font-size: 12px; }
-    .el-bar .track { height: 9px; border-radius: 999px; background: #eef0f6; overflow: hidden; }
-    .el-bar .fill { display: block; height: 100%; border-radius: 999px; }
-    .el-bar .val { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
-    .el-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    .el-table th { text-align: left; font-size: 12px; color: #6b7488; font-weight: 600; padding: 9px 10px; border-bottom: 1px solid var(--line, #e5e8ef); white-space: nowrap; }
-    .el-table td { padding: 10px; border-bottom: 1px solid #f1f3f8; vertical-align: top; }
+    /* 本页专用（前缀 el-，避免污染全局样式） */
+    .el-drop {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 6px; padding: 20px 16px; min-height: 148px; text-align: center; cursor: pointer;
+      border: 1.5px dashed #cfdcd7; border-radius: 14px; background: rgba(255, 255, 255, 0.72);
+      transition: border-color 0.16s, background 0.16s, transform 0.16s;
+    }
+    .el-drop:hover, .el-drop.drag { border-color: var(--teal); background: #fff; }
+    .el-drop.drag { transform: scale(1.005); }
+    .el-drop .ico { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; background: var(--teal-soft); color: var(--teal-dark); }
+    .el-drop .ico svg { width: 20px; height: 20px; }
+    .el-drop h3 { font-size: 13.5px; font-weight: 650; }
+    .el-drop p { font-size: 11.5px; color: var(--faint); }
+
+    .el-setup { display: grid; grid-template-columns: minmax(240px, 0.85fr) minmax(300px, 1.15fr); gap: 18px; }
+    @media (max-width: 900px) { .el-setup { grid-template-columns: 1fr; } }
+    .el-form { display: flex; flex-direction: column; gap: 12px; }
+    .el-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 2px; }
+    .el-hint { font-size: 11.5px; color: var(--faint); line-height: 1.6; }
+
+    .el-ds-meta { display: flex; flex-wrap: wrap; gap: 6px 26px; margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); font-size: 12px; color: var(--faint); }
+    .el-ds-meta b { color: var(--ink); font-weight: 600; }
+    .el-ds-meta .warn { color: var(--red); }
+
+    .el-steps { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0 0 14px; padding: 0; }
+    .el-step { flex: 1 1 120px; padding: 8px 11px; border-radius: 10px; font-size: 11.5px; color: var(--muted);
+      background: #f7faf8; border: 1px solid var(--line-soft); display: flex; align-items: center; gap: 7px; }
+    .el-step .no { width: 17px; height: 17px; border-radius: 999px; display: grid; place-items: center;
+      background: #e6ece9; color: #7d8f8b; font-size: 10px; font-weight: 700; flex: 0 0 auto; }
+    .el-step.done { background: #eaf5f2; border-color: #d3e9e3; color: var(--teal-dark); }
+    .el-step.done .no { background: var(--teal); color: #fff; }
+    .el-step.active { background: linear-gradient(145deg, var(--teal), #159089); border-color: transparent; color: #fff; }
+    .el-step.active .no { background: rgba(255, 255, 255, 0.24); color: #fff; }
+
+    .el-log { max-height: 230px; overflow: auto; margin: 0; padding: 12px 14px; border-radius: 12px;
+      background: #10201d; color: #cfe3dd; font-family: var(--mono); font-size: 11.5px; line-height: 1.7;
+      white-space: pre-wrap; word-break: break-word; }
+    .el-log:empty { display: none; }
+
+    .el-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(158px, 1fr)); gap: 12px; margin-bottom: 18px; }
+    .el-metric { background: rgba(255, 255, 255, 0.86); border: 1px solid var(--line); border-radius: 14px; padding: 13px 15px; }
+    .el-metric .name { font-size: 12px; color: var(--muted); }
+    .el-metric .value { font-size: 27px; font-weight: 700; line-height: 1.3; font-variant-numeric: tabular-nums; }
+    .el-metric .key { font-size: 10px; color: #a7b4b0; }
+
+    .el-run-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+    .el-run-head h2 { font-size: 15px; display: flex; align-items: center; gap: 9px; }
+    .el-run-head h2 code { font-family: var(--mono); font-size: 13px; }
+    .el-run-meta { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+    .el-grid2 { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 18px; align-items: start; }
+    @media (max-width: 1000px) { .el-grid2 { grid-template-columns: 1fr; } }
+    .el-panel { border: 1px solid var(--line); border-radius: 14px; padding: 15px 16px; background: rgba(255, 255, 255, 0.72); }
+    .el-panel h3 { font-size: 13px; font-weight: 650; margin-bottom: 12px; color: var(--ink-soft); }
+    .el-panel .el-chart svg { width: 100%; height: auto; display: block; }
+
+    .el-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    .el-table th { text-align: left; font-size: 11px; color: var(--faint); font-weight: 600; padding: 9px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    .el-table th em { display: block; font-style: normal; font-size: 9px; color: #aab7b3; font-weight: 400; }
+    .el-table td { padding: 10px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
     .el-table td.num { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
-    .el-q { font-weight: 600; }
-    .el-meta { font-size: 11px; color: #9aa3b5; margin-top: 2px; }
-    .el-detail td { background: #fbfcff; padding: 0; }
-    .el-detail summary { cursor: pointer; padding: 8px 12px; color: #4b6bd6; font-size: 12px; }
+    .el-table tbody tr:hover td { background: rgba(228, 242, 240, 0.28); }
+    .el-q { font-weight: 600; line-height: 1.5; }
+    .el-meta { font-size: 11px; color: #9aa9a5; margin-top: 3px; }
+    .el-detail td { background: #fbfdfc; padding: 0; }
+    .el-detail summary { cursor: pointer; padding: 8px 12px; color: var(--teal); font-size: 11.5px; }
     .el-detail .body { padding: 4px 16px 16px; }
-    .el-detail h4 { margin: 12px 0 6px; font-size: 12px; color: #6b7488; }
-    .el-pre { white-space: pre-wrap; word-break: break-word; font-size: 12.5px; line-height: 1.65; background: #fff; border: 1px solid var(--line, #e5e8ef); border-radius: 10px; padding: 10px 12px; margin: 0; }
-    .el-pre.gt { background: #f7fbf8; border-color: #dcefe2; }
-    .el-empty { padding: 36px 12px; text-align: center; color: #9aa3b5; }
-    .el-tip { font-size: 12px; color: #9aa3b5; margin-top: 10px; line-height: 1.8; }
-    .el-tip code { background: #f1f3f8; border-radius: 5px; padding: 1px 6px; }
+    .el-detail h4 { margin: 12px 0 6px; font-size: 11.5px; color: var(--muted); }
+    .el-pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 12.5px; line-height: 1.65;
+      background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+    .el-pre.gt { background: #f6fbf8; border-color: #dbeee3; }
+    .el-empty { padding: 40px 12px; text-align: center; color: var(--faint); font-size: 12.5px; }
+    .el-empty b { display: block; color: var(--ink-soft); font-size: 13.5px; margin-bottom: 4px; }
+
+    .el-catbars { display: grid; gap: 9px; align-content: start; }
+    .el-catbar { display: grid; grid-template-columns: 96px 1fr 44px; align-items: center; gap: 10px; font-size: 12px; }
+    .el-catbar .track { height: 8px; border-radius: 999px; background: #edf2ef; overflow: hidden; }
+    .el-catbar .fill { display: block; height: 100%; border-radius: 999px; }
+
+    .el-warn { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    .el-warn span { font-size: 11.5px; padding: 3px 9px; border-radius: 999px; background: var(--amber-soft); color: #8a6a22; }
+    .el-warn span.zero { background: #f1f5f2; color: var(--faint); }
+    .el-section { margin-top: 18px; }
+    .el-section h2 { font-size: 14px; font-weight: 650; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
+    /* .select 默认 width:100%，在卡片头部会挤掉按钮，这里改回自适应 */
+    .el-run-select { width: auto; min-width: 250px; }
   </style>
 </head>
 <body data-page="eval-local">
@@ -43,39 +101,95 @@
     <main class="main">
       <header class="page-head">
         <div>
-          <p class="eyebrow">Evaluate · Offline</p>
-          <h1>评估报告（RAGAS）</h1>
-          <p class="sub">读取 EvaluationAndOptimization/results 下离线评估脚本产出的 CSV，展示四要素 + 五项指标。</p>
+          <p class="eyebrow">Evaluate · RAGAS</p>
+          <h1>RAGAS 评估</h1>
+          <p class="sub">上传测试集 → 一键跑评估 → 查看四要素、五项指标与逐题明细。结果按时间戳存进 EvaluationAndOptimization/results。</p>
         </div>
         <div class="head-actions">
           <span class="chip" id="el-status"><span class="dot"></span><span>加载中…</span></span>
-          <button class="btn ghost" id="el-refresh" type="button">刷新</button>
         </div>
       </header>
 
       <section class="card">
-        <div class="el-toolbar">
-          <div class="field grow">
-            <label for="el-run">结果文件</label>
-            <select class="select" id="el-run"><option value="">加载中…</option></select>
-          </div>
-          <button class="btn primary" id="el-load" type="button">查看</button>
+        <div class="card-head">
+          <h2>① 测试集</h2>
+          <span class="count" id="ds-count">—</span>
         </div>
-        <p class="el-tip">
-          没有数据？先在 <code>travel/project</code> 下执行：
-          <code>.\\.venv\\Scripts\\python.exe ..\\EvaluationAndOptimization\\eval.py --limit 2</code>，
-          再 <code>python ..\\EvaluationAndOptimization\\report.py</code> 生成 HTML 报告。
-        </p>
+        <p class="card-sub">CSV 必须包含 question、ground_truth 两列；category、source_doc 可选，带上就能看分类表现。</p>
+
+        <div class="el-setup">
+          <div class="el-drop" id="ds-drop" tabindex="0" role="button" aria-label="上传 CSV 测试集">
+            <div class="ico">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+            </div>
+            <h3>拖入或点击上传测试集</h3>
+            <p>CSV · ≤4MB · UTF-8 / GBK 均可</p>
+            <div class="dz-types"><span>question</span><span>ground_truth</span><span>category</span></div>
+          </div>
+          <input type="file" id="ds-file" accept=".csv,text/csv" hidden>
+
+          <div class="el-form">
+            <div class="field">
+              <label for="ds-select">选择测试集</label>
+              <select class="select" id="ds-select"><option value="">加载中…</option></select>
+            </div>
+            <div class="form-row">
+              <div class="field">
+                <label for="run-limit">评估条数</label>
+                <select class="select" id="run-limit">
+                  <option value="0">全部</option>
+                  <option value="5">前 5 条</option>
+                  <option value="10">前 10 条</option>
+                  <option value="20">前 20 条</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="run-workers">并发数</label>
+                <select class="select" id="run-workers">
+                  <option value="1">1（最稳）</option>
+                  <option value="2" selected>2（推荐）</option>
+                  <option value="3">3</option>
+                </select>
+              </div>
+            </div>
+            <div class="el-actions">
+              <button class="btn primary" id="run-start" type="button">开始评估</button>
+              <span class="el-hint" id="run-hint">评估在后台运行，可切到别的页面，回来后自动接上进度。</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="el-ds-meta" id="ds-info"></div>
       </section>
 
-      <div id="el-main">
-        <div class="el-empty">选择一个结果文件查看指标</div>
-      </div>
+      <section class="card" id="job-card" hidden style="margin-top:18px">
+        <div class="card-head">
+          <h2>② 运行状态</h2>
+          <span class="count" id="job-title"></span>
+        </div>
+        <ol class="el-steps" id="job-steps"></ol>
+        <pre class="el-log" id="job-log"></pre>
+      </section>
+
+      <section class="card" style="margin-top:18px">
+        <div class="card-head">
+          <h2>③ 评估结果</h2>
+          <div class="head-actions">
+            <select class="select el-run-select" id="run-select"><option value="">加载中…</option></select>
+            <button class="btn ghost sm" id="run-refresh" type="button">刷新</button>
+            <button class="btn ghost sm" id="run-csv" type="button">下载 CSV</button>
+          </div>
+        </div>
+        <div id="run-main">
+          <div class="el-empty"><b>还没有评估结果</b>先选一条测试集，点「开始评估」。</div>
+        </div>
+      </section>
     </main>
   </div>
 
   <noscript><p style="padding:24px">本页面需要启用 JavaScript。</p></noscript>
   <script src="js/api.js"></script>
+  <script src="js/charts.js"></script>
   <script src="js/layout.js"></script>
   <script src="js/eval-local.js"></script>
 </body>

@@ -7,21 +7,25 @@
 ```
 EvaluationAndOptimization/
 ├── qa_v1.csv                 # v1 测试集：20 题，5 类各 4 题（question/ground_truth/category/source_doc）
+├── qa_v1_10.csv              # v1 的 10 题精简版（5 类各 2 题），快速验证用
+├── datasets/                 # 前端上传的测试集（自动生成）
 ├── eval.py                   # 评估主程序（step_1 ~ step_6）
 ├── report.py                 # 结果 CSV → 离线 HTML 报告
 ├── requirements-eval.txt     # 额外依赖（ragas==0.4.4 等）
-├── results/                  # 运行后生成
-│   ├── result_v1_YYYYmmdd_HHMMSS.csv        # 四要素 + 五指标
-│   ├── result_v1_YYYYmmdd_HHMMSS.summary.json
-│   ├── result_v1_latest.csv                 # 始终指向最近一次
-│   ├── history.csv                          # 每次运行的指标均值，用于看趋势
-│   └── report_result_v1_latest.html         # 离线报告
+├── results/                  # 运行产物
+│   ├── 20261201_103612/              # 目录名 = 运行时间戳
+│   │   ├── result.csv                # 四要素 + 五指标逐题明细
+│   │   ├── summary.json              # 汇总（指标/分类/分布/耗时/告警）
+│   │   ├── job.json                  # 前端写入的运行状态（running/done/failed）
+│   │   └── run.log                   # 运行日志（前端展示进度）
+│   ├── result_v1_*.csv               # 旧版平铺结果（仍兼容展示）
+│   └── history.csv                   # 每次运行的指标均值，用于看趋势
 └── README.md
 ```
 
 ---
 
-## 一、跑评估（三条命令）
+## 一、跑评估（四条命令）
 
 先装依赖。**注意**：本项目的 `.venv` 是 `uv` 建的，里面没有 `pip` 模块，
 所以不要直接 `pip install`，用下面两种方式之一：
@@ -46,12 +50,17 @@ uv pip install -r ..\EvaluationAndOptimization\requirements-eval.txt
 # 1) 先跑 2 条，确认链路通（约 2~3 分钟）
 .\.venv\Scripts\python.exe ..\EvaluationAndOptimization\eval.py --limit 2
 
-# 2) 全量 20 条（约 10~15 分钟，逐题要跑完整 RAG + 5 个指标）
+# 2) 跑 10 题精简集（约 5~8 分钟）
+.\.venv\Scripts\python.exe ..\EvaluationAndOptimization\eval.py --dataset ..\EvaluationAndOptimization\qa_v1_10.csv
+
+# 3) 全量 20 题（约 10~15 分钟，逐题要跑完整 RAG + 5 个指标）
 .\.venv\Scripts\python.exe ..\EvaluationAndOptimization\eval.py
 
-# 3) 生成离线 HTML 报告（读 results/result_v1_latest.csv）
+# 4) 生成离线 HTML 报告（不传参数就取最近一次运行）
 .\.venv\Scripts\python.exe ..\EvaluationAndOptimization\report.py
 ```
+
+每次运行会在 `results/<时间戳>/` 下写 `result.csv` 与 `summary.json`，同名目录就是页面上看到的那条记录。
 
 前置条件（缺一不可）：
 
@@ -107,7 +116,7 @@ python ..\EvaluationAndOptimization\eval.py --workers 1 --timeout 300
 python ..\EvaluationAndOptimization\eval.py --tag v2
 ```
 
-结果文件名会自动带上 `--tag` 和时间戳，`result_<tag>_latest.csv` 始终是最新一次。
+结果目录名会自动带上时间戳（`results/20261201_103612/`），`--tag` 只写进 `summary.json` 便于区分调优版本。
 
 ---
 
@@ -125,20 +134,46 @@ python ..\EvaluationAndOptimization\eval.py --tag v2
   Answer Correctness   0.55
 ```
 
-**CSV**（`results/result_v1_*.csv`）每行一题：
+**CSV**（`results/<时间戳>/result.csv`）每行一题：
 
 - `contexts` 是 JSON 数组，保持精排顺序；
 - 指标为空时写 `NaN`，多半是该题的 LLM 判定失败或没有上下文；
 - `fallback=1` 说明这题走了兜底（没检索到/低置信），`need_clarify=1` 说明被"认不出景点"的守卫拦了。
 
-**HTML 报告**：`python report.py` 生成单文件页面（内联样式、离线可看），含指标卡、分类对比、逐题明细与上下文。
+**summary.json** 里有页面需要的全部汇总：五项均值、每项的中位数/最低/最高/达标率、分类均值、耗时（平均/P95）、告警计数与短板指标。
 
-**页面查看**（需要起服务）：`http://127.0.0.1:8000/front/eval-local.html`
-对应接口：`GET /api/v1/eval-local/runs`、`GET /api/v1/eval-local/runs/{文件名}`。
+**HTML 报告**：`python report.py` 生成单文件页面（内联样式、离线可看），含指标卡、分类对比、逐题明细与上下文。
 
 ---
 
-## 五、判读与调优建议
+## 五、前端一键评估（推荐）
+
+起服务后打开 `http://127.0.0.1:8000/front/eval-local.html`（侧边栏只有「文档导入 / 检索对话 / RAGAS 评估」三个模块）：
+
+1. **上传测试集**：拖入或点击上传 CSV，必须含 `question`、`ground_truth` 两列，`category`、`source_doc` 可选；文件保存到 `datasets/`。
+2. **选条数与并发**：`全部 / 前 5 / 前 10 / 前 20`，并发建议 2（云端限流时改 1），点「开始评估」。
+3. **看运行状态**：六步进度（加载测试集 → 逐题跑 RAG → 准备评估器 → 计算指标 → 写明细 → 汇总）与实时日志，页面关掉不影响后台。
+4. **看结果**：五项指标卡、雷达图、指标分布（均值/中位数/最低/最高/达标率）、分类表现、逐题明细（展开看答案、标准答案、召回上下文），右上角可下载 CSV、切换历史运行对比。
+
+对应接口（`{code,message,data}` 统一响应）：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/eval-local/datasets` | 测试集列表（内置 + 已上传） |
+| POST | `/api/v1/eval-local/datasets` | 上传 CSV（multipart，字段名 `file`） |
+| DELETE | `/api/v1/eval-local/datasets/{id}` | 删除已上传测试集（内置不可删） |
+| POST | `/api/v1/eval-local/runs` | 启动评估 `{dataset, limit, workers}` |
+| GET | `/api/v1/eval-local/runs` | 运行记录列表 |
+| GET | `/api/v1/eval-local/runs/{id}` | 单次详情（summary + 逐题明细） |
+| GET | `/api/v1/eval-local/jobs/{id}` | 运行状态 + 阶段 + 日志尾部（轮询） |
+| POST | `/api/v1/eval-local/jobs/{id}/cancel` | 终止本次运行 |
+| GET | `/api/v1/eval-local/runs/{id}/csv` | 下载结果 CSV |
+
+> 同一时刻只允许一个评估在跑，重复启动会返回 409；结果显示的运行编号就是 `results/` 下的时间戳目录名。
+
+---
+
+## 六、判读与调优建议
 
 先看 **Context Recall / Context Precision** 这一对：
 
@@ -156,7 +191,7 @@ python ..\EvaluationAndOptimization\eval.py --tag v2
 
 ---
 
-## 六、常见问题
+## 七、常见问题
 
 | 现象 | 原因 / 处理 |
 |---|---|
@@ -166,11 +201,13 @@ python ..\EvaluationAndOptimization\eval.py --tag v2
 | 429 / 超时 | 云端限流，`--workers 1 --timeout 300` |
 | 结果里 `need_clarify=1` | 问题里没识别出景点，被守卫短路了；检查问题是否带了地名 |
 | `trainRAG_chunks` 行数为 0 | Milvus 重启后集合元数据在但数据丢了（本机 2026-12-01 遇到过）。先确认容器 healthy，再跑 `python ..\EvaluationAndOptimization\tools\reimport_corpus.py` 重新导入 20 份语料 |
-| 报告页空白 | 先跑过 `eval.py` 生成 `result_*.csv`，再刷新页面 |
+| 页面没有结果 | 先在页面点「开始评估」，或跑过 `eval.py` 生成 `results/<时间戳>/result.csv` |
+| 上传测试集报"缺少必需列" | CSV 表头必须是 `question,ground_truth`（category、source_doc 可选） |
+| 启动评估返回 409 | 同一时刻只允许一个评估，等它跑完或在运行状态里终止 |
 
 ---
 
-## 七、和参考仓库（shopkeeper_brain/260914）的对照
+## 八、和参考仓库（shopkeeper_brain/260914）的对照
 
 | 维度 | 参考仓库 `eval/eval.py` | 本目录 `eval.py` |
 |---|---|---|
@@ -195,7 +232,8 @@ Context Recall 0.633 | Answer Correctness 0.542
 
 ---
 
-## 八、版本记录
+## 九、版本记录
 
-- **v1（本次）**：20 题，覆盖景点/交通/美食/住宿/线路 5 类，按现有 20 份语料编写标准答案。
+- **v1.1（本次）**：新增 `qa_v1_10.csv`（10 题精简集）与前端一键评估；结果改为 `results/<时间戳>/` 目录，`summary.json` 增加指标分布、分类、耗时与告警；`report.py` 默认取最近一次运行。
+- **v1**：20 题，覆盖景点/交通/美食/住宿/线路 5 类，按现有 20 份语料编写标准答案。
   指标作为基线，后续调 prompt / 检索参数 / 切块后同样跑这 20 题做对比。
