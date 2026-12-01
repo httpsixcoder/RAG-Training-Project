@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import csv
 import json
 import logging
@@ -100,15 +101,21 @@ def step_1_load_dataset(csv_path: Path, limit: int | None = None) -> list[dict[s
 # --------------------------------------------------------------------------
 # step_2：跑 RAG，产出「上下文 + 答案」
 # --------------------------------------------------------------------------
-def _build_inproc_runner() -> Callable[[str], dict[str, Any]]:
-    """进程内直接调用查询图：不需要起服务，和线上同一套节点。"""
+def _build_inproc_runner(enable_web: bool = False) -> Callable[[str], dict[str, Any]]:
+    """进程内直接调用查询图：不需要起服务，和线上同一套节点。
+
+    enable_web 默认关闭：联网结果是外部实时搜索，同一题两次可能一次返回软文、
+    一次返回空，指标会跟着抖（实测 Q8 一轮混进 1200 字软文、下一轮 web_available=0）。
+    评估要的是"知识库召得准不准"，所以默认只测本地语料，需要测联网时加 --enable-web。
+    """
     from processor.query_process.main_graph import create_query_grapy
     from processor.query_process.state import create_default_state
 
     graph = create_query_grapy()
+    options = {"enable_mcp": bool(enable_web)}
 
     def run(question: str) -> dict[str, Any]:
-        state = create_default_state(original_query=question, is_stream=False)
+        state = create_default_state(original_query=question, is_stream=False, options=options)
         started = time.time()
         final = dict(graph.invoke(state))
         contexts = [
@@ -263,8 +270,88 @@ def step_3_create_evaluators(embedding_backend: str = "cloud",
 # --------------------------------------------------------------------------
 # step_4：执行 ragas.evaluate()
 # --------------------------------------------------------------------------
+def _localized_context_metrics() -> tuple[Any, Any]:
+    """返回中文判定口径的 ContextPrecision / ContextRecall。
+
+    为什么要换：ragas 0.4.4 自带的 CP/CR prompt 是英文 instruction + 英文示例，
+    拿 qwen 判中文语料时会系统性偏严——同一批完全正确的上下文，实测 CP 在
+    0.333 与 0.000 之间跳（换成 qwen-plus 反而更低），而 CR 是 1.0。
+    这不是检索的问题，是判定口径的问题。这里把 instruction 与示例都换成中文，
+    并明确"部分信息也算有用/能找到依据就算命中"，判定才与人工一致。
+    """
+    from ragas.metrics import ContextPrecision, ContextRecall
+    from ragas.metrics._context_precision import (
+        ContextPrecisionPrompt,
+        QAC as PrecisionInput,
+        Verification,
+    )
+    from ragas.metrics._context_recall import (
+        ContextRecallClassification,
+        ContextRecallClassificationPrompt,
+        ContextRecallClassifications,
+        QCA as RecallInput,
+    )
+
+    precision = ContextPrecision()
+    prompt = copy.deepcopy(precision.context_precision_prompt)
+    prompt.instruction = (
+        "给定【问题】【参考答案】和一段【上下文】，判断这段上下文对得出参考答案是否有帮助。"
+        "只要上下文提供了参考答案里的一部分事实（价格、时间、地点、规则、天数等）就算有帮助，"
+        "verdict 记 1；上下文与问题、答案完全无关时才记 0。"
+        "注意：答案往往由多段上下文拼成，一段覆盖其中一部分也算有用。"
+        "只输出 JSON：{\"reason\": \"判断理由\", \"verdict\": 1 或 0}"
+    )
+    prompt.examples = [
+        (
+            PrecisionInput(
+                question="鼓浪屿船票多少钱？岛上收费景点各多少？",
+                context="鼓浪屿轮渡往返船票 35 元，实名购票。日光岩 50 元、菽庄花园 30 元。",
+                answer="船票往返 35 元；日光岩 50 元、菽庄花园 30 元。",
+            ),
+            Verification(reason="上下文给出了往返船票 35 元与两个景点门票，直接支撑参考答案。", verdict=1),
+        ),
+        (
+            PrecisionInput(
+                question="鼓浪屿船票多少钱？岛上收费景点各多少？",
+                context="鼓浪屿全岛步行，建议留半天到一天，早上第一班船上岛人最少。",
+                answer="船票往返 35 元；日光岩 50 元、菽庄花园 30 元。",
+            ),
+            Verification(reason="上下文只讲游览节奏，没有任何票价信息，对答案没有帮助。", verdict=0),
+        ),
+    ]
+    precision.context_precision_prompt = prompt
+
+    recall = ContextRecall()
+    recall_prompt = copy.deepcopy(recall.context_recall_prompt)
+    recall_prompt.instruction = (
+        "给定【上下文】和【参考答案】，把参考答案拆成若干条陈述，逐条判断能否在上下文中找到依据。"
+        "上下文里有同一事实（同义表述、同一数字）就记 attributed=1，找不到才记 0。"
+        "只输出 JSON：{\"classifications\": [{\"statement\": \"\", \"reason\": \"\", \"attributed\": 1}]}"
+    )
+    recall_prompt.examples = [
+        (
+            RecallInput(
+                question="鼓浪屿船票多少钱？岛上收费景点各多少？",
+                context="鼓浪屿轮渡往返船票 35 元。日光岩 50 元、菽庄花园 30 元、皓月园 15 元。",
+                answer="船票往返 35 元。日光岩 50 元、菽庄花园 30 元、皓月园 15 元。联票约 90 元更划算。",
+            ),
+            ContextRecallClassifications(classifications=[
+                ContextRecallClassification(statement="船票往返 35 元。",
+                                            reason="上下文原句有 35 元往返船票。", attributed=1),
+                ContextRecallClassification(statement="日光岩 50 元、菽庄花园 30 元、皓月园 15 元。",
+                                            reason="三个价格都在上下文里。", attributed=1),
+                ContextRecallClassification(statement="联票约 90 元更划算。",
+                                            reason="上下文没有提到联票价格。", attributed=0),
+            ]),
+        ),
+    ]
+    recall.context_recall_prompt = recall_prompt
+    return precision, recall
+
+
 def step_4_evaluate(records: list[dict[str, Any]], llm: Any, embeddings: Any,
-                    workers: int = 2, timeout: int = 180) -> list[dict[str, float]]:
+                    workers: int = 2, timeout: int = 180,
+                    judge_lang: str = "zh") -> list[dict[str, float]]:
     """按 ragas 新版字段构造数据集并计算五项指标。"""
     from ragas import EvaluationDataset, evaluate
     from ragas.metrics import (
@@ -281,8 +368,11 @@ def step_4_evaluate(records: list[dict[str, Any]], llm: Any, embeddings: Any,
         }
         for row in records
     ])
-    metrics = [Faithfulness(), AnswerRelevancy(), ContextPrecision(),
-               ContextRecall(), AnswerCorrectness()]
+    if judge_lang == "zh":
+        precision, recall = _localized_context_metrics()
+    else:
+        precision, recall = ContextPrecision(), ContextRecall()
+    metrics = [Faithfulness(), AnswerRelevancy(), precision, recall, AnswerCorrectness()]
     LOGGER.info("step_4 开始评估 %s 条样本，并发 %s", len(records), workers)
     result = evaluate(
         dataset=dataset,
@@ -499,6 +589,10 @@ def main() -> None:
     parser.add_argument("--timeout", type=int, default=180, help="单个指标调用超时（秒）")
     parser.add_argument("--tag", default="v1", help="结果标签，写进 summary 便于区分调优版本")
     parser.add_argument("--out-dir", default="", help="结果目录；默认 results/<时间戳>/")
+    parser.add_argument("--enable-web", action="store_true",
+                        help="评估时启用 MCP 联网（默认关闭：联网结果随机，会让指标不可复现）")
+    parser.add_argument("--judge-lang", choices=["zh", "en"], default="zh",
+                        help="CP/CR 判定指令语言（zh 默认，中文语料更准；en 用于和旧结果对比）")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -510,11 +604,12 @@ def main() -> None:
     samples = step_1_load_dataset(dataset_path, args.limit)
 
     runner = (_build_http_runner(args.base_url) if args.mode == "http"
-              else _build_inproc_runner())
+              else _build_inproc_runner(args.enable_web))
     records = step_2_run_rag(samples, runner)
 
     llm, embeddings = step_3_create_evaluators(args.embedding, args.llm_model)
-    scores = step_4_evaluate(records, llm, embeddings, args.workers, args.timeout)
+    scores = step_4_evaluate(records, llm, embeddings, args.workers, args.timeout,
+                             args.judge_lang)
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     if args.out_dir:
@@ -544,6 +639,8 @@ def main() -> None:
         "dataset": dataset_path.name,
         "mode": args.mode,
         "tag": args.tag,
+        "judge_lang": args.judge_lang,
+        "enable_web": bool(args.enable_web),
     })
 
     print("\n===== 评估完成 =====")

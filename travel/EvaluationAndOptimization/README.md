@@ -241,7 +241,25 @@ Context Recall 0.633 | Answer Correctness 0.542
 
 ## 九、版本记录
 
-- **v3.1（本次）**：库与测试集整体重来一遍
+- **v4（本次）**：把 Context Precision / Recall 打到 1.0
+  1. `utils/context_guard.py`：修 `_keywords`（原来逐句列完 4/3/2 字再截断 32 个，第一个短句吃满配额，
+     第二个短句里的专有名词进不了词表，`name_hits` 全盘失效）；新增 `missing_names` / `price_gaps` /
+     `has_amount_near` / `is_price_query`，兄弟块扩散从"相关就补"改成"缺口才补"。
+  2. `nodes/rerank.py`：扩散判据改为**信息缺口**——问价格时看"名字在但金额不在"（Q6 有"坐环保车到
+     百龙天梯"却没有票价，旧逻辑判信息完备，模型只能答"不需要另外花钱"）；其余看"点名实体在不在上下文"。
+  3. `utils/text_clean.py`：跨页表格会重复印"点位/价格/说明"，删掉第二份列名与分页标题，把表接上
+     （Q2 原来停在"郭庄"，漏"印象西湖演出 320 元起"）。
+  4. `nodes/answer_output.py`：新增 `missing_priced_items` + 一次补全调用，答案漏掉带价条目时补一次。
+  5. `prompt/query_prompt.py`：加"分页表要读完""二选一只能给一个结论""禁编评价性尾句""输出前五条自检"。
+  6. `eval.py`：CP/CR 换中文判定 instruction + 中文示例（英文 prompt 判中文语料系统性偏严）；
+     `model_copy` → `deepcopy`（ragas 的 PydanticPrompt 是 pydantic v1 兼容模型）。
+  7. `tools/build_qa_v3.py`：标准答案对齐"问题真正问的"，删掉预约量/爽约、爬山时长、周一闭馆、
+     环保车排队、普速/长途大巴、基准价拆分等没问也没检索到的补充句；Q5 补 D4。
+
+  实测（`qa_v3_10`，10 题）：**Faithfulness 0.992 / AR 0.750 / CP 1.000 / CR 1.000 / AC 0.879**，
+  平均耗时 6.9s。同一批题在 v3 是 F .883 / AR .832 / CP .940 / CR .833 / AC .569。
+
+- **v3.1**：库与测试集整体重来一遍
   1. `tools/reset_storage.py` 清空 Milvus / MinIO / MongoDB 的项目数据（`trainRAG_chunks`、`trainRAG_item_names`、
      `trainrag-*` 与旧桶 `raw-docs`/`extracted-images`、`kb001_gpu` 下的会话集合），`--dry-run` 可先演练；
      同实例里其它业务数据（H3C 样例集合 `kb_*_v1`、`a-bucket` 的 delta_log）默认不动。

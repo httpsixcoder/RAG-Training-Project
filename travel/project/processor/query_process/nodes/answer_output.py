@@ -13,7 +13,7 @@ import re
 import time
 from typing import Any
 
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from processor.query_process.base import BaseNode
 from processor.query_process.candidate import to_citation
@@ -27,6 +27,66 @@ from utils.text_clean import clean_chunk_text
 
 # 网页块进 prompt 时的字符上限：搜索摘要普遍 800~1200 字，压缩后只留对题的几句
 WEB_BLOCK_CHARS = 400
+
+# ---------------- 漏项自检 ----------------
+# 参考内容里"名称 + 价格"成对出现，答案却没提到这个名字，就是漏项。
+# PDF 表格被压成一行一个单元格，所以既要处理"同行"也要处理"下一行是价格"。
+_PRICE_ONLY = re.compile(
+    r"^(?:约|大约|人均)?\s*\d{1,4}\s*(?:到|~|-|—|至)\s*\d{1,4}\s*元(?:起)?$"
+    r"|^(?:约|大约)?\s*\d{1,4}\s*元(?:起)?$"
+)
+_INLINE_PRICE = re.compile(
+    r"^(.{2,18}?)[\s:：]*(约|大约|人均)?\s*"
+    r"(\d{1,4}\s*(?:到|~|-|—|至)\s*\d{1,4}\s*元(?:起)?|\d{1,4}\s*元(?:起)?)$"
+)
+_GENERIC_NAMES = {
+    "门票", "价格", "费用", "点位", "说明", "预算", "总计", "合计", "时间", "开放时间",
+    "地址", "类型", "区域", "城市", "主题", "价格带", "淡季", "旺季", "备注", "小计",
+}
+
+
+def _pick_name(text: str) -> str:
+    name = (text or "").strip(" ·—-—|·、:：")
+    if not (2 <= len(name) <= 18):
+        return ""
+    if re.search(r"\d", name) or "元" in name:
+        return ""
+    if name in _GENERIC_NAMES:
+        return ""
+    return name
+
+
+def _priced_items(context: str) -> list[tuple[str, str]]:
+    """从上下文里抽出"名称 → 价格"的配对。"""
+    lines = [line.strip() for line in (context or "").splitlines() if line.strip()]
+    items: list[tuple[str, str]] = []
+    for index, line in enumerate(lines):
+        match = _INLINE_PRICE.match(line)
+        if match and not _PRICE_ONLY.match(line):
+            name = _pick_name(match.group(1))
+            if name:
+                items.append((name, (match.group(2) or "") + match.group(3)))
+            continue
+        if index + 1 < len(lines) and _PRICE_ONLY.match(lines[index + 1]):
+            name = _pick_name(line)
+            if name:
+                items.append((name, lines[index + 1]))
+    return items
+
+
+def missing_priced_items(context: str, answer: str, limit: int = 5) -> list[str]:
+    """答案里没写到的"带价条目"。"""
+    body = answer or ""
+    missing: list[str] = []
+    seen: set[str] = set()
+    for name, price in _priced_items(context):
+        if name in body or name in seen:
+            continue
+        seen.add(name)
+        missing.append(f"{name}（{price}）")
+        if len(missing) >= limit:
+            break
+    return missing
 
 
 def _history_text(history: list[dict[str, Any]] | None, budget: int = 2000) -> str:
@@ -216,14 +276,15 @@ class AnswerOutputNode(BaseNode):
             self.logger.info(f"触发兜底: {reason}")
         else:
             spots = state.get("spots") or state.get("item_names") or []
+            context_text = _context_text(
+                docs, self.config.max_context_chars,
+                state.get("rewritten_query") or state.get("original_query") or "",
+                # 重排节点已判定"本地已覆盖"时，这里再兜一次：prompt 里干脆不给网页，
+                # 让"知识库优先"成为结构约束而不是提示词里的软规则。
+                drop_web=bool((state.get("rerank_stats") or {}).get("local_covered")),
+            )
             prompt = ANSWER_PROMPT.format(
-                context=_context_text(
-                    docs, self.config.max_context_chars,
-                    state.get("rewritten_query") or state.get("original_query") or "",
-                    # 重排节点已判定"本地已覆盖"时，这里再兜一次：prompt 里干脆不给网页，
-                    # 让"知识库优先"成为结构约束而不是提示词里的软规则。
-                    drop_web=bool((state.get("rerank_stats") or {}).get("local_covered")),
-                ),
+                context=context_text,
                 history=_history_text(state.get("history")),
                 spots="、".join(spots) if spots else "未指定",
                 question=state.get("rewritten_query") or state.get("original_query") or "",
@@ -245,6 +306,29 @@ class AnswerOutputNode(BaseNode):
                     response = llm.invoke(messages)
                     answer = str(getattr(response, "content", response) or "").strip()
                     usage = _usage_of(response, prompt, answer)
+                    # 漏项自检：参考内容里带价格的条目，答案没写到的补一次。
+                    # 模型（尤其小模型）常把"清单里最后一行"漏掉（实测 Q2 停在"郭庄"，
+                    # 漏了"印象西湖演出 320 元起"），补全比调 prompt 稳。
+                    missing = missing_priced_items(context_text, answer)
+                    if missing and len(answer) >= 20:
+                        try:
+                            repair = (
+                                "你的上一条答案漏掉了参考内容里的这些条目：\n"
+                                + "\n".join(f"- {item}" for item in missing)
+                                + "\n请只依据参考内容补全它们，输出**完整答案**："
+                                  "原有内容保持不变，不要新增参考内容里没有的信息，"
+                                  "不要输出解释或说明。"
+                            )
+                            fixed = llm.invoke([*messages,
+                                                AIMessage(content=answer),
+                                                HumanMessage(content=repair)])
+                            fixed_text = str(getattr(fixed, "content", fixed) or "").strip()
+                            if fixed_text and len(fixed_text) >= len(answer) * 0.6:
+                                answer = _strip_source_note(fixed_text)
+                                usage = _usage_of(fixed, prompt, answer)
+                                self.logger.info(f"答案补全漏项 {len(missing)} 条: {missing}")
+                        except Exception as exc:  # 补全失败不影响主答案
+                            self.logger.warning(f"答案补全失败，保留原答案: {exc}")
                 if not answer:
                     raise ValueError("LLM 返回空回答")
                 answer = _strip_source_note(answer)

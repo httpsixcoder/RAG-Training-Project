@@ -17,8 +17,12 @@ from utils.client.storage_clients import StorageClients
 from utils.context_guard import (
     anchor_hit,
     day_anchors,
-    is_fact_query,
+    has_amount_near,
+    is_price_query,
     local_covers,
+    missing_names,
+    needs_wide_context,
+    price_gaps,
     relevance_hits,
 )
 from utils.text_clean import clean_chunk_text
@@ -188,21 +192,27 @@ class RerankNode(BaseNode):
 
     def _expand_neighbors(self, candidates: list[dict[str, Any]], query: str,
                           state: QueryGraphState) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-        """把最佳本地命中块的同一文档前后邻居补进上下文。
+        """把命中块所在文档的**其它相关小节**补进上下文（兄弟块扩散）。
 
-        chunk_id 形如 ``doc_id:chunk_index``，相邻块直接拼 chunk_id 即可取回。
-        只补"和问题有关系"的邻居（关键词或日程锚点命中），避免把无关小节塞进来。
+        旅游语料的答案天然分散：一张表在"特色菜"节、季节提示在"提示"节、
+        电瓶车价格在"交通"节。只取命中的那一块，Context Recall 会稳定掉在
+        0.6~0.8（实测 Q2 漏"电瓶车 10 到 40 元"、Q6 漏"索道预算 200 到 300 元"）。
+
+        规则：
+        1. 只有"需要宽上下文"的问题才扩（多子问 / 带日程锚点 / 非纯事实题），
+           单点事实题（某景点门票多少）命中块本身就是完整答案，扩了只会稀释精确率；
+        2. 只在**同一文档**内扩，不跨文档；
+        3. 按问题关键词命中数排序，优先补真正相关的兄弟节；一块都不相关就不补。
         """
         stats: dict[str, Any] = {"enabled": False, "added": 0, "ids": []}
         if not bool(getattr(self.config, "neighbor_expand", True)):
             stats["reason"] = "disabled"
             return candidates, stats
-        anchors = day_anchors(query)
-        # 纯事实题（多少钱/几点）命中块本身就是完整答案，扩邻块只会稀释精确率；
-        # 只有"为什么/怎么选"这类需要上下文的题，或带日程锚点的题才扩。
-        if not anchors and is_fact_query(query):
-            stats["reason"] = "fact_query_no_anchor"
+        if not needs_wide_context(query):
+            stats["reason"] = "narrow_query"
             return candidates, stats
+
+        anchors = day_anchors(query)
         anchor_doc = next(
             (c for c in candidates
              if str(c.get("type") or "").lower() != "web" and ":" in str(c.get("chunk_id") or "")),
@@ -225,39 +235,34 @@ class RerankNode(BaseNode):
             return candidates, stats
         index = int(index_text)
 
-        wanted = [f"{doc_id}:{index - 1}", f"{doc_id}:{index + 1}"]
-        existed = {str(c.get("chunk_id") or "") for c in candidates}
-        wanted = [cid for cid in wanted if cid not in existed]
-        if not wanted:
-            stats["reason"] = "no_neighbor"
-            return candidates, stats
-
         try:
             client = state.get("_milvus_client") or StorageClients.get_milvus_client()
             rows = client.query(
                 collection_name=self.config.chunks_collection,
-                filter=f'chunk_id in {wanted!r}'.replace("'", '"'),
+                filter=f'doc_id == "{doc_id}"',
                 output_fields=[
                     "chunk_id", "doc_id", "doc_name", "page_no", "source_path", "type",
                     "text", "content", "title", "image_url", "knowledge_group_id",
                     "city", "spots", "section", "section_type",
                 ],
+                limit=30,
             )
         except Exception as exc:
             stats["reason"] = f"query_error: {exc}"
-            self.logger.warning(f"邻块扩散失败，跳过: {exc}")
+            self.logger.warning(f"兄弟块扩散失败，跳过: {exc}")
             return candidates, stats
 
-        picked: list[dict[str, Any]] = []
+        existed = {str(c.get("chunk_id") or "") for c in candidates}
+        scored_rows: list[dict[str, Any]] = []
         for row in rows or []:
-            text = clean_chunk_text(str(row.get("text") or row.get("content") or ""))
-            hits = relevance_hits(text, query)
-            if anchors and anchor_hit(text, anchors):
-                hits += 3
-            if hits <= 0:
+            cid = str(row.get("chunk_id") or "")
+            if not cid or cid in existed:
                 continue
-            picked.append({
-                "chunk_id": str(row.get("chunk_id") or ""),
+            text = clean_chunk_text(str(row.get("text") or row.get("content") or ""))
+            if not text.strip():
+                continue
+            scored_rows.append({
+                "chunk_id": cid,
                 "doc_id": str(row.get("doc_id") or ""),
                 "doc_name": str(row.get("doc_name") or "未命名文档"),
                 "page_no": row.get("page_no"),
@@ -277,24 +282,84 @@ class RerankNode(BaseNode):
                 "vector_score": 0.0,
                 "rrf_score": 0.0,
                 "rerank_score": None,
-                # 略低于锚点：保证它出现在锚点之后，但仍高于普通尾部候选
-                "score": round(float(anchor_doc.get("score") or 0.0) * 0.95, 6),
-                "rank": int(anchor_doc.get("rank") or 1) + 1,
+                "score": 0.0,
+                "rank": 0,
                 "expanded": True,
             })
-        picked.sort(key=lambda x: relevance_hits(x["text"], query), reverse=True)
-        picked = picked[:max_add]
-        if not picked:
-            stats["reason"] = "neighbor_irrelevant"
+        if not scored_rows:
+            stats["reason"] = "no_sibling"
             return candidates, stats
+
+        # 先判断"到底缺不缺信息"，再决定补哪一块。
+        # 只按"这条是不是相关"去补，会把同文档的无关小节一起带进来（实测灵隐预约题被塞
+        # "收费点位一览""一日路线建议"，丽江交通题被塞"走廊规划"），Context Precision 白掉。
+        # 真正的判据是**信息缺口**：
+        # - 问价格时，看"名字在但金额不在"（Q6 上下文里有"坐环保车到百龙天梯"却没有票价，
+        #   按"实体是否存在"会误判成信息完备，模型只能答"不需要另外花钱"）；
+        # - 其余问题看"问题点名的实体在不在上下文里"。
+        anchor_score = float(anchor_doc.get("score") or 0.0)
+        selected_text = " ".join(
+            clean_chunk_text(str(c.get("text") or c.get("content") or "")) for c in candidates
+        )
+        sibling_text = " ".join(clean_chunk_text(item["text"]) for item in scored_rows)
+        price_mode = is_price_query(query)
+        gaps = (price_gaps(query, selected_text, sibling_text) if price_mode
+                else missing_names(query, selected_text, sibling_text))
+        anchor_gap = bool(anchors) and not any(
+            anchor_hit(clean_chunk_text(str(c.get("text") or c.get("content") or "")), anchors)
+            for c in candidates
+        )
+        stats["gaps"] = gaps[:6]
+        stats["gap_mode"] = "price" if price_mode else "entity"
+        if not gaps and not anchor_gap:
+            stats["reason"] = "info_complete"
+            return candidates, stats
+
+        def _fills_gap(text: str) -> bool:
+            """这一块是不是真的填上了缺口（问价格时还要求带金额）。"""
+            if price_mode:
+                return any(has_amount_near(text, gap) for gap in gaps)
+            return any(gap in text for gap in gaps)
+
+        picked = [
+            item for item in scored_rows
+            if _fills_gap(clean_chunk_text(item["text"]))
+            or (anchor_gap and anchor_hit(clean_chunk_text(item["text"]), anchors))
+        ]
+        if not picked:
+            stats["reason"] = "sibling_irrelevant"
+            return candidates, stats
+
+        # 排序仍用语义分（补进来的块谁更贴题），重排不可用时退回词面命中
+        try:
+            scores = self._score(query, picked, state)
+            picked = finalize_scores(picked, scores)
+            stats["mode"] = "gap_rerank"
+        except Exception as exc:
+            stats["mode"] = f"gap_hits({type(exc).__name__})"
+            picked.sort(key=lambda x: relevance_hits(clean_chunk_text(x["text"]), query),
+                        reverse=True)
+
+        # 同分时相邻块优先（原文里接着命中块）
+        def _order(item: dict[str, Any]) -> tuple[float, int]:
+            _, _, idx = str(item["chunk_id"]).rpartition(":")
+            distance = abs(int(idx) - index) if idx.isdigit() else 99
+            return (-float(item.get("score") or 0), distance)
+
+        picked.sort(key=_order)
+        picked = picked[:max_add]
+
+        # 兄弟块排在锚点之后，但比尾部候选更靠前
+        for offset, item in enumerate(picked, start=1):
+            item["score"] = round(anchor_score * (0.97 - 0.02 * offset), 6)
+            item["rank"] = int(anchor_doc.get("rank") or 1) + offset
 
         merged = [*candidates, *picked]
         merged.sort(key=lambda x: float(x.get("score") or 0), reverse=True)
         stats.update({"added": len(picked), "ids": [c["chunk_id"] for c in picked],
                       "anchor": chunk_id})
-        self.logger.info(f"邻块扩散补充 {len(picked)} 条: {stats['ids']}")
+        self.logger.info(f"兄弟块扩散补充 {len(picked)} 条: {stats['ids']}")
         return merged, stats
-
 
     def _web_quota(self, max_keep: int) -> int:
         """最终上下文允许的联网结果条数（>= max_keep 表示不启用配额）。"""
