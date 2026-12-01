@@ -1,0 +1,153 @@
+"""查询流程配置（旅游 RAG 版）。
+
+所有可变参数集中在 Settings，支持环境变量覆盖；字段名兼容旧版商品场景配置。
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from typing import Optional
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+@dataclass
+class QueryConfig:
+    """查询配置。"""
+
+    # ==================== 检索参数（对齐 API RetrievalOptions） ====================
+    top_k: int = field(default_factory=lambda: _env_int("QUERY_TOP_K", 20))
+    top_n: int = field(default_factory=lambda: _env_int("QUERY_TOP_N", 5))
+    rrf_k: int = field(default_factory=lambda: _env_int("RRF_K", 60))
+    rrf_max_results: int = field(default_factory=lambda: _env_int("RRF_MAX_RESULTS", 20))
+    enable_hyde: bool = field(default_factory=lambda: _env_bool("ENABLE_HYDE", True))
+    enable_mcp: bool = field(default_factory=lambda: _env_bool("ENABLE_MCP", True))
+    enable_spot_recognition: bool = field(
+        default_factory=lambda: _env_bool("ENABLE_SPOT_RECOGNITION", True)
+    )
+
+    # ==================== 文本与历史 ====================
+    max_context_chars: int = field(
+        default_factory=lambda: _env_int("MAX_CONTEXT_CHARS", 12000)
+    )
+    history_limit: int = field(default_factory=lambda: _env_int("HISTORY_LIMIT", 6))
+
+    # ==================== Rerank / 兜底 ====================
+    rerank_max_top_k: int = field(default_factory=lambda: _env_int("RERANK_MAX_TOP_K", 10))
+    rerank_min_top_k: int = field(default_factory=lambda: _env_int("RERANK_MIN_TOP_K", 1))
+    rerank_gap_abs: float = field(default_factory=lambda: _env_float("RERANK_GAP_ABS", 0.15))
+    min_rerank_score: float = field(
+        default_factory=lambda: _env_float("MIN_RERANK_SCORE", 0.20)
+    )
+    # 重排后端：api=云端 gte-rerank（默认，不占显存）；local=本地 BGE-Reranker；
+    # off=不重排，直接按 RRF/向量分排序。
+    rerank_backend: str = field(
+        default_factory=lambda: (os.getenv("RERANK_BACKEND", "api") or "api").strip().lower()
+    )
+    rerank_timeout: float = field(
+        default_factory=lambda: _env_float("RERANK_TIMEOUT", 20.0)
+    )
+    # 云端分数分布普遍偏低（0.1~0.5），单独给阈值，避免被本地阈值全部过滤
+    min_rerank_score_api: float = field(
+        default_factory=lambda: _env_float("MIN_RERANK_SCORE_API", 0.05)
+    )
+
+    # ==================== 检索 / 向量 ====================
+    embedding_search_limit: int = field(
+        default_factory=lambda: _env_int("EMBEDDING_SEARCH_LIMIT", 20)
+    )
+    hyde_search_limit: int = field(default_factory=lambda: _env_int("HYDE_SEARCH_LIMIT", 20))
+    query_embedding_dim: int = field(
+        default_factory=lambda: _env_int("QUERY_EMBEDDING_DIM", 1024)
+    )
+    route_timeout_seconds: int = field(default_factory=lambda: _env_int("ROUTE_TIMEOUT_SECONDS", 15))
+
+    # ==================== 旧版商品配置（保留兼容） ====================
+    item_name_high_confidence: float = field(
+        default_factory=lambda: _env_float("ITEM_NAME_HIGH_CONFIDENCE", 0.7)
+    )
+    item_name_mid_confidence: float = field(
+        default_factory=lambda: _env_float("ITEM_NAME_MID_CONFIDENCE", 0.6)
+    )
+    item_name_max_options: int = field(default_factory=lambda: _env_int("ITEM_NAME_MAX_OPTIONS", 5))
+    item_name_dense_weight: float = field(default_factory=lambda: _env_float("ITEM_NAME_DENSE_WEIGHT", 0.5))
+    item_name_sparse_weight: float = field(default_factory=lambda: _env_float("ITEM_NAME_SPARSE_WEIGHT", 0.5))
+
+    # ==================== LLM / Milvus / MCP ====================
+    openai_api_base: str = field(default_factory=lambda: os.getenv("OPENAI_API_BASE", ""))
+    openai_api_key: str = field(default_factory=lambda: os.getenv("OPENAI_API_KEY", ""))
+    default_model: str = field(default_factory=lambda: os.getenv("LLM_DEFAULT_MODEL", "qwen-flash"))
+    item_model: str = field(default_factory=lambda: os.getenv("ITEM_MODEL", "qwen-flash"))
+    milvus_url: str = field(default_factory=lambda: os.getenv("MILVUS_URL", ""))
+    chunks_collection: str = field(default_factory=lambda: os.getenv("CHUNKS_COLLECTION", ""))
+    item_name_collection: str = field(
+        default_factory=lambda: os.getenv("ITEM_NAME_COLLECTION", "")
+    )
+    mcp_dashscope_base_url: str = field(
+        default_factory=lambda: os.getenv("MCP_DASHSCOPE_BASE_URL", "")
+    )
+    mcp_dashscope_api_key: str = field(default_factory=lambda: os.getenv("DASHSCOPE_API_KEY", ""))
+
+    @classmethod
+    def from_env(cls) -> "QueryConfig":
+        return cls()
+
+    def options(self, overrides: Optional[dict] = None) -> dict[str, Any]:
+        """合并请求级 options 与服务级配置，并做上下限裁剪。"""
+        opts: dict[str, Any] = {
+            "top_k": self.top_k,
+            "top_n": self.top_n,
+            "rrf_k": self.rrf_k,
+            "enable_hyde": self.enable_hyde,
+            "enable_mcp": self.enable_mcp,
+        }
+        for key in opts:
+            if overrides and key in overrides and overrides[key] is not None:
+                opts[key] = overrides[key]
+        opts["top_k"] = max(1, min(100, int(opts["top_k"])))
+        opts["top_n"] = max(1, min(20, int(opts["top_n"])))
+        opts["top_n"] = min(opts["top_n"], opts["top_k"])
+        opts["rrf_k"] = max(1, min(1000, int(opts["rrf_k"])))
+        opts["enable_hyde"] = bool(opts["enable_hyde"])
+        opts["enable_mcp"] = bool(opts["enable_mcp"])
+        return opts
+
+
+_config: Optional[QueryConfig] = None
+
+
+def get_config() -> QueryConfig:
+    global _config
+    if _config is None:
+        _config = QueryConfig.from_env()
+    return _config
+
+
+def set_config(config: Optional[QueryConfig]) -> None:
+    """便于测试/服务端覆盖配置。"""
+    global _config
+    _config = config or QueryConfig.from_env()

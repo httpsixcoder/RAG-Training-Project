@@ -1,0 +1,193 @@
+"""答案生成与 SSE 输出节点（旅游 RAG 版）。
+
+- Prompt 改为旅游问答口径，不再要求商品名；
+- 无命中/低置信走兜底话术，不臆造答案；
+- 生成过程中按前端契约推送 meta / delta(content) 事件，
+  citations / done 由服务层在图结束后推送；
+- 引用结构在节点内组装好，服务层只补充 MinIO 预签名 URL。
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from typing import Any
+
+from langchain_core.messages import HumanMessage, SystemMessage
+
+from processor.query_process.base import BaseNode
+from processor.query_process.candidate import to_citation
+from processor.query_process.state import QueryGraphState
+from prompt.query_prompt import ANSWER_PROMPT, FALLBACK_ANSWERS
+from utils.client.ai_clients import AIClients
+from utils.sse_util import SSEEvent, push_sse_event
+from utils.task_util import get_node_durations
+
+
+def _history_text(history: list[dict[str, Any]] | None, budget: int = 2000) -> str:
+    lines: list[str] = []
+    used = 0
+    for msg in reversed(history or []):
+        role = "用户" if msg.get("role") == "user" else "助手"
+        content = str(msg.get("content") or msg.get("text") or "").replace("\n", " ").strip()
+        if not content:
+            continue
+        line = f"{role}: {content[:300]}"
+        if used + len(line) > budget:
+            break
+        lines.insert(0, line)
+        used += len(line)
+    return "\n".join(lines)
+
+
+def _context_text(docs: list[dict[str, Any]], budget: int) -> str:
+    blocks: list[str] = []
+    used = 0
+    for doc in docs:
+        source = doc.get("doc_name") or "资料"
+        page = doc.get("page_no")
+        header = f"[{doc.get('rank', len(blocks) + 1)}] {source}" + (f"（第{page}页）" if page else "")
+        text = str(doc.get("text") or doc.get("content") or "").strip()
+        block = f"{header}\n{text}"
+        if used + len(block) > budget:
+            break
+        blocks.append(block)
+        used += len(block)
+    return "\n\n".join(blocks)
+
+
+def _usage_of(response: Any, prompt: str, answer: str) -> dict[str, int]:
+    metadata = {}
+    for attr in ("usage_metadata", "response_metadata"):
+        value = getattr(response, attr, None)
+        if isinstance(value, dict):
+            metadata.update(value)
+    prompt_tokens = int(metadata.get("input_tokens") or metadata.get("prompt_tokens") or len(prompt) / 2)
+    completion_tokens = int(metadata.get("output_tokens") or metadata.get("completion_tokens") or len(answer) / 2)
+    return {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": prompt_tokens + completion_tokens,
+    }
+
+
+class AnswerOutputNode(BaseNode):
+    name = "answer_output"
+
+    def __init__(self, config=None, llm_client: Any = None):
+        super().__init__(config)
+        self._llm_client = llm_client
+
+    def _retrieval_info(self, state: QueryGraphState) -> dict[str, Any]:
+        stats = state.get("route_stats") or {}
+        enabled, degraded = [], []
+        for name, label in (("vector_stats", "vector"), ("hyde_stats", "hyde"), ("mcp_stats", "mcp")):
+            item = stats.get(name) or {}
+            if item.get("enabled"):
+                enabled.append(label)
+            if item.get("error"):
+                degraded.append(label)
+        durations = get_node_durations(state.get("task_id") or "") or {}
+        route_times = [
+            {"route": label, "ms": int(durations.get(node, 0))}
+            for node, label in (
+                ("search_embedding", "vector"),
+                ("search_embedding_hyde", "hyde"),
+                ("web_search_mcp", "mcp"),
+                ("rrf", "rrf"),
+                ("rerank", "rerank"),
+            )
+            if durations.get(node) is not None
+        ]
+        return {
+            "routes": enabled,
+            "degraded_routes": degraded,
+            "route_times": route_times,
+            "candidate_count": int(state.get("candidate_count") or 0),
+            "reranked_count": int(state.get("reranked_count") or len(state.get("reranked_docs") or [])),
+        }
+
+    def process(self, state: QueryGraphState) -> dict[str, Any]:
+        started = time.time()
+        docs = state.get("reranked_docs") or []
+        citations = [to_citation(doc) for doc in docs]
+        retrieval = self._retrieval_info(state)
+        # 三路统计由各检索节点返回，这里聚合到 state
+        merged_stats = dict(state.get("route_stats") or {})
+        for key in ("recognition_stats", "vector_stats", "hyde_stats", "mcp_stats", "rrf_stats", "rerank_stats"):
+            if state.get(key):
+                merged_stats[key] = state[key]
+
+        fallback, reason = False, None
+        backend = str((state.get("rerank_stats") or {}).get("backend")
+                      or getattr(self.config, "rerank_backend", "api")).lower()
+        # 云端重排分数分布偏低，用单独阈值，否则有召回也会被判低置信
+        score_threshold = float(
+            self.config.min_rerank_score_api if backend == "api" else self.config.min_rerank_score
+        )
+        if not docs:
+            fallback, reason = True, "retrieval_error" if retrieval["degraded_routes"] and len(retrieval["degraded_routes"]) >= 3 else "no_hit"
+        elif float(docs[0].get("score") or 0.0) < score_threshold:
+            fallback, reason = True, "low_confidence"
+
+        if state.get("is_stream") and state.get("task_id"):
+            push_sse_event(state["task_id"], "meta", {
+                "session_id": state.get("session_id", ""),
+                "user_message_id": state.get("user_message_id", ""),
+                "assistant_message_id": state.get("assistant_message_id", ""),
+                "retrieval": retrieval,
+            })
+
+        if fallback:
+            answer = FALLBACK_ANSWERS.get(reason or "no_hit", FALLBACK_ANSWERS["no_hit"])
+            usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+            prompt = ""
+            self.logger.info(f"触发兜底: {reason}")
+        else:
+            spots = state.get("spots") or state.get("item_names") or []
+            prompt = ANSWER_PROMPT.format(
+                context=_context_text(docs, self.config.max_context_chars),
+                history=_history_text(state.get("history")),
+                spots="、".join(spots) if spots else "未指定",
+                question=state.get("rewritten_query") or state.get("original_query") or "",
+            )
+            try:
+                llm = self._llm_client or state.get("_llm_client") or AIClients.get_llm_openai(response_format=False)
+                messages = [SystemMessage(content="你是旅游知识库问答助手。"), HumanMessage(content=prompt)]
+                if state.get("is_stream") and state.get("task_id"):
+                    pieces: list[str] = []
+                    for chunk in llm.stream(messages):
+                        delta = getattr(chunk, "content", "") or ""
+                        if delta:
+                            pieces.append(delta)
+                            push_sse_event(state["task_id"], SSEEvent.DELTA, {"content": delta})
+                    answer = "".join(pieces).strip()
+                    usage = _usage_of(chunk if 'chunk' in locals() else None, prompt, answer)
+                else:
+                    response = llm.invoke(messages)
+                    answer = str(getattr(response, "content", response) or "").strip()
+                    usage = _usage_of(response, prompt, answer)
+                if not answer:
+                    raise ValueError("LLM 返回空回答")
+            except Exception as exc:
+                self.logger.error(f"答案生成失败: {exc}")
+                answer = FALLBACK_ANSWERS["retrieval_error"]
+                fallback, reason = True, "retrieval_error"
+                usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+
+        latency_ms = int((time.time() - started) * 1000)
+        return {
+            "prompt": prompt,
+            "answer": answer,
+            "citations": citations,
+            "fallback": fallback,
+            "fallback_reason": reason,
+            "usage": usage,
+            "latency_ms": latency_ms,
+            "candidate_count": int(state.get("candidate_count") or 0) or sum(
+                int((state.get(key) or {}).get("candidate_count") or 0)
+                for key in ("vector_stats", "hyde_stats", "mcp_stats")
+            ),
+            "reranked_count": len(docs),
+            "route_stats": merged_stats,
+        }
