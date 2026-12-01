@@ -222,10 +222,15 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# model 模型
-./travel/project/
-./travel/project/temp-files/*
-./travel/project/temp-data/*
-./
-# 测试数据
-./travel/test/
+# 模型（20G，禁止入库）
+travel/project/ai_models/
+
+# 测试数据 / 运行产物
+travel/test/
+travel/project/test/
+travel/project/temp-files/
+travel/project/temp_data/
+travel/project/logs/
+
+# 本地 IDE / 环境
+.idea/
