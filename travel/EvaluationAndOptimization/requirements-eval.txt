@@ -1,0 +1,32 @@
+# 评估依赖（项目 .venv 由 uv 创建，没有 pip 模块，请用 uv 安装）
+
+```
+# 核心：RAGAS 评估框架（0.4.x 提供 EvaluationDataset + evaluate()）
+ragas==0.4.4
+
+# ragas 的运行时依赖（项目主依赖里通常已具备，列出便于换机器复现）
+pandas>=2.0
+datasets>=2.0
+langchain-openai>=0.2
+nest-asyncio>=1.6
+tqdm>=4.66
+```
+
+安装（在 travel/project 下）：
+
+```bash
+# 推荐：指定项目虚拟环境的解释器，不依赖是否激活
+uv pip install --python .venv\Scripts\python.exe -r ..\EvaluationAndOptimization\requirements-eval.txt
+
+# 或先激活再装
+.\.venv\Scripts\activate
+uv pip install -r ..\EvaluationAndOptimization\requirements-eval.txt
+```
+
+> 如果环境里有可用的 pip（本项目的 .venv 没有），等价的写法是
+> `python -m pip install -r requirements-eval.txt`。
+
+说明：
+- `ragas==0.4.4` 是当前验证过的版本，`0.5+` 接口有调整，先别升。
+- 不需要额外装 `rouge_score`、`jieba`；`Answer Correctness` 走 LLM 判定 + 向量相似度。
+- 评估用的 Embedding 默认走云端 `text-embedding-v4`（`.env` 里的 `EMBEDDING_MODEL`），不占显存。

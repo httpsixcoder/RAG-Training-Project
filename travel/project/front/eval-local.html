@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>评估报告 · 旅游 RAG 知识库</title>
+  <link rel="stylesheet" href="css/app.css">
+  <style>
+    /* 本页专用：离线 ragas 结果看板（前缀 el- 避免污染全局样式） */
+    .el-toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+    .el-toolbar .field { min-width: 260px; }
+    .el-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin: 18px 0; }
+    .el-metric { background: var(--surface, #fff); border: 1px solid var(--line, #e5e8ef); border-radius: 14px; padding: 14px 16px; }
+    .el-metric .name { font-size: 12px; color: #6b7488; }
+    .el-metric .value { font-size: 28px; font-weight: 700; line-height: 1.25; }
+    .el-metric .key { font-size: 10px; color: #a7aebd; }
+    .el-bars { display: grid; gap: 10px; }
+    .el-bar { display: grid; grid-template-columns: 150px 1fr 52px; gap: 10px; align-items: center; font-size: 12px; }
+    .el-bar .track { height: 9px; border-radius: 999px; background: #eef0f6; overflow: hidden; }
+    .el-bar .fill { display: block; height: 100%; border-radius: 999px; }
+    .el-bar .val { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+    .el-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .el-table th { text-align: left; font-size: 12px; color: #6b7488; font-weight: 600; padding: 9px 10px; border-bottom: 1px solid var(--line, #e5e8ef); white-space: nowrap; }
+    .el-table td { padding: 10px; border-bottom: 1px solid #f1f3f8; vertical-align: top; }
+    .el-table td.num { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+    .el-q { font-weight: 600; }
+    .el-meta { font-size: 11px; color: #9aa3b5; margin-top: 2px; }
+    .el-detail td { background: #fbfcff; padding: 0; }
+    .el-detail summary { cursor: pointer; padding: 8px 12px; color: #4b6bd6; font-size: 12px; }
+    .el-detail .body { padding: 4px 16px 16px; }
+    .el-detail h4 { margin: 12px 0 6px; font-size: 12px; color: #6b7488; }
+    .el-pre { white-space: pre-wrap; word-break: break-word; font-size: 12.5px; line-height: 1.65; background: #fff; border: 1px solid var(--line, #e5e8ef); border-radius: 10px; padding: 10px 12px; margin: 0; }
+    .el-pre.gt { background: #f7fbf8; border-color: #dcefe2; }
+    .el-empty { padding: 36px 12px; text-align: center; color: #9aa3b5; }
+    .el-tip { font-size: 12px; color: #9aa3b5; margin-top: 10px; line-height: 1.8; }
+    .el-tip code { background: #f1f3f8; border-radius: 5px; padding: 1px 6px; }
+  </style>
+</head>
+<body data-page="eval-local">
+  <div class="app">
+    <aside class="sidebar" id="app-sidebar"></aside>
+
+    <main class="main">
+      <header class="page-head">
+        <div>
+          <p class="eyebrow">Evaluate · Offline</p>
+          <h1>评估报告（RAGAS）</h1>
+          <p class="sub">读取 EvaluationAndOptimization/results 下离线评估脚本产出的 CSV，展示四要素 + 五项指标。</p>
+        </div>
+        <div class="head-actions">
+          <span class="chip" id="el-status"><span class="dot"></span><span>加载中…</span></span>
+          <button class="btn ghost" id="el-refresh" type="button">刷新</button>
+        </div>
+      </header>
+
+      <section class="card">
+        <div class="el-toolbar">
+          <div class="field grow">
+            <label for="el-run">结果文件</label>
+            <select class="select" id="el-run"><option value="">加载中…</option></select>
+          </div>
+          <button class="btn primary" id="el-load" type="button">查看</button>
+        </div>
+        <p class="el-tip">
+          没有数据？先在 <code>travel/project</code> 下执行：
+          <code>.\\.venv\\Scripts\\python.exe ..\\EvaluationAndOptimization\\eval.py --limit 2</code>，
+          再 <code>python ..\\EvaluationAndOptimization\\report.py</code> 生成 HTML 报告。
+        </p>
+      </section>
+
+      <div id="el-main">
+        <div class="el-empty">选择一个结果文件查看指标</div>
+      </div>
+    </main>
+  </div>
+
+  <noscript><p style="padding:24px">本页面需要启用 JavaScript。</p></noscript>
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/eval-local.js"></script>
+</body>
+</html>

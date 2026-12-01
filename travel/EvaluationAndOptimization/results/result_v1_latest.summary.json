@@ -1,0 +1,71 @@
+{
+  "generated_at": "2026-12-01 10:23:39",
+  "dataset": "result_v1_20261201_102339.csv",
+  "samples": 20,
+  "elapsed_s": 1325.0,
+  "metrics": {
+    "Faithfulness": 0.921,
+    "Answer Relevancy": 0.9213,
+    "Context Precision": 0.9413,
+    "Context Recall": 0.9125,
+    "Answer Correctness": 0.5579
+  },
+  "by_category": {
+    "景点攻略": {
+      "samples": 4,
+      "metrics": {
+        "Faithfulness": 0.9365,
+        "Answer Relevancy": 0.9648,
+        "Context Precision": 1.0,
+        "Context Recall": 0.8125,
+        "Answer Correctness": 0.4666
+      }
+    },
+    "交通指南": {
+      "samples": 4,
+      "metrics": {
+        "Faithfulness": 0.9348,
+        "Answer Relevancy": 0.9146,
+        "Context Precision": 0.951,
+        "Context Recall": 0.875,
+        "Answer Correctness": 0.5214
+      }
+    },
+    "美食推荐": {
+      "samples": 4,
+      "metrics": {
+        "Faithfulness": 0.9012,
+        "Answer Relevancy": 0.9441,
+        "Context Precision": 0.9389,
+        "Context Recall": 1.0,
+        "Answer Correctness": 0.4415
+      }
+    },
+    "酒店信息": {
+      "samples": 4,
+      "metrics": {
+        "Faithfulness": 0.9243,
+        "Answer Relevancy": 0.8831,
+        "Context Precision": 0.8781,
+        "Context Recall": 1.0,
+        "Answer Correctness": 0.6882
+      }
+    },
+    "线路推荐": {
+      "samples": 4,
+      "metrics": {
+        "Faithfulness": 0.9081,
+        "Answer Relevancy": 0.8997,
+        "Context Precision": 0.9385,
+        "Context Recall": 0.875,
+        "Answer Correctness": 0.6715
+      }
+    }
+  },
+  "warnings": {
+    "empty_answer": 0,
+    "fallback": 0,
+    "need_clarify": 0,
+    "nan_metrics": 0
+  }
+}

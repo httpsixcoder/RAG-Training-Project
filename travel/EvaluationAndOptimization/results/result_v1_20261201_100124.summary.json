@@ -1,0 +1,31 @@
+{
+  "generated_at": "2026-12-01 10:01:24",
+  "dataset": "result_v1_20261201_100124.csv",
+  "samples": 1,
+  "elapsed_s": 118.3,
+  "metrics": {
+    "Faithfulness": 1.0,
+    "Answer Relevancy": 0.9078,
+    "Context Precision": 1.0,
+    "Context Recall": 0.8,
+    "Answer Correctness": 0.4516
+  },
+  "by_category": {
+    "景点攻略": {
+      "samples": 1,
+      "metrics": {
+        "Faithfulness": 1.0,
+        "Answer Relevancy": 0.9078,
+        "Context Precision": 1.0,
+        "Context Recall": 0.8,
+        "Answer Correctness": 0.4516
+      }
+    }
+  },
+  "warnings": {
+    "empty_answer": 0,
+    "fallback": 1,
+    "need_clarify": 1,
+    "nan_metrics": 0
+  }
+}
