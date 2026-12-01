@@ -6,7 +6,8 @@
 
 ```
 EvaluationAndOptimization/
-├── qa_v3_10.csv              # v3 测试集：10 题，六城覆盖（含此前没测过的杭州），全部事实可与原文逐字核对 ★当前使用
+├── qa_v4_20.csv              # v4 测试集：20 题，5 类 × 4 题，六城覆盖 ★本次新增（未跑，供复测）
+├── qa_v3_10.csv              # v3 测试集：10 题，六城覆盖（含此前没测过的杭州），全部事实可与原文逐字核对 ★调优基线
 ├── qa_v2_10.csv              # v2 测试集：10 题，按景点组织（三亚2/厦门2/成都2/云南3/张家界1）
 ├── qa_v1.csv                 # v1 测试集：20 题，5 类各 4 题（question/ground_truth/category/source_doc）
 ├── qa_v1_10.csv              # v1 的 10 题精简版（5 类各 2 题），快速验证用
@@ -17,7 +18,8 @@ EvaluationAndOptimization/
 ├── tools/                    # 运维脚本
 │   ├── reset_storage.py      # 清空 Milvus / MinIO / MongoDB（支持 --dry-run 与 --scope）
 │   ├── reimport_corpus.py    # 重新导入 test/测试集 下的语料（默认只导 md）
-│   └── build_qa_v3.py        # 生成 qa_v3_10.csv
+│   ├── build_qa_v3.py        # 生成 qa_v3_10.csv
+│   └── build_qa_v4_20.py     # 生成 qa_v4_20.csv（20 题，5 类 × 4）
 ├── results/                  # 运行产物
 │   ├── 20261201_103612/              # 目录名 = 运行时间戳
 │   │   ├── result.csv                # 四要素 + 五指标逐题明细
@@ -61,6 +63,9 @@ uv pip install -r ..\EvaluationAndOptimization\requirements-eval.txt
 
 # 3) 全量 20 题（约 10~15 分钟，逐题要跑完整 RAG + 5 个指标）
 .\.venv\Scripts\python.exe ..\EvaluationAndOptimization\eval.py
+
+# 3.1) 本次新增的 20 题复测集（5 类 × 4，六城覆盖，未跑过）
+.\.venv\Scripts\python.exe ..\EvaluationAndOptimization\eval.py --dataset ..\EvaluationAndOptimization\qa_v4_20.csv --workers 2 --tag v8
 
 # 4) 生成离线 HTML 报告（不传参数就取最近一次运行）
 .\.venv\Scripts\python.exe ..\EvaluationAndOptimization\report.py
@@ -241,23 +246,59 @@ Context Recall 0.633 | Answer Correctness 0.542
 
 ## 九、版本记录
 
-- **v4（本次）**：把 Context Precision / Recall 打到 1.0
+> 完整的逐轮分析（每轮改了什么、五指标怎么动、逐题明细、四项归因）见**根目录 `README.md` 第五节「优化日志」**。
+
+### 9.1 指标轨迹（同一套 ragas 口径）
+
+| 轮次 | 时间 | 测试集 | F | AR | CP | CR | AC |
+|---|---|---|---|---|---|---|---|
+| v3 | 13:14 | qa_v3_10 | 0.9929 | 0.6997 | 0.8306 | 0.9067 | 0.7316 |
+| v4 | 14:13 | qa_v3_10 | 0.9685 | 0.7288 | **1.0000** | 0.9800 | 0.7803 |
+| v5 | 14:29 | qa_v3_10 | 0.9722 | 0.7458 | 1.0000 | **1.0000** | 0.8557 |
+| **v6** | 14:38 | qa_v3_10 | **0.9923** | **0.7503** | 1.0000 | 1.0000 | **0.8786** |
+| v7（复测） | 14:49 | qa_v3_10 | 0.9818 | 0.7361 | 1.0000 | 1.0000 | 0.8680 |
+
+v6 是当前最优：CP/CR **逐题 100% = 1.000**，AC 达标率 100%，单题均值 6.92s、P95 9.49s。
+v7 是重启后端后的复测，差异只来自 Q6 的 F 与 Q10 的 AC，属于 LLM 采样/judge 切分噪声（±0.02）。
+
+### 9.2 逐轮改动
+
+- **v8（待跑）**：新增 `qa_v4_20.csv`（20 题，5 类 × 4 题，六城覆盖，19 篇文档），
+  用于验证 v4~v6 的改动有没有过拟合到 10 题基线；生成脚本 `tools/build_qa_v4_20.py`。
+  **本次只生成文件，没有执行评估**，复测命令：
+  ```bash
+  cd travel/project
+  .\.venv\Scripts\python.exe ..\EvaluationAndOptimization\eval.py --dataset ..\EvaluationAndOptimization\qa_v4_20.csv --workers 2 --tag v8
+  ```
+
+- **v7（复测）**：`rerank.py / answer_output.py / prompt / text_clean.py` 全改过，uvicorn 无 `--reload`，
+  重启 8000 后重跑同一批题，用于确认"装配层改动是否确定性生效"——CP/CR 依然逐题 1.000，结论是生效的。
+
+- **v6**：把 Faithfulness 与 AC 收尾
+  1. `utils/text_clean.py` 新增 `_strip_page_titles()`：删除跨页表格的重复列名块（"点位/价格/说明"）
+     与分页标题，把被断页切开的表接上（Q2 原来停在"郭庄"，漏"印象西湖演出 320 元起"）。
+  2. `prompt/query_prompt.py` 加"禁写资料里没有的评价性尾句（适合…的人/更划算/性价比更高）"、
+     "每个数字必须能在参考内容里逐字找到"、"单程另收费不得反推其他都免费"、
+     以及**输出前五条自检**（子问齐不齐/表里几条写几条/D1~Dn 总览/有没有编造/有没有答没问的）。
+
+- **v5**：把 Answer Correctness 从 0.78 拉到 0.856
+  1. `tools/build_qa_v3.py` + `qa_v3_10.csv`：标准答案对齐"问题真正问的"，删掉预约量/爽约、爬山 3 小时、
+     周一闭馆、环保车排队、普速 41 元/大巴、基准价拆分等没问也没检索到的补充句；Q5 补 D4。
+  2. `nodes/answer_output.py` 新增 `_priced_items` / `missing_priced_items`：答案漏掉上下文里的
+     带价条目时**触发一次补全调用**（只补一次，避免循环）。
+  3. `prompt/query_prompt.py`：枚举题"表里有几行写几行"、路线题"先 D1~Dn 总览再展开被问的几天"、
+     二选一只能给一个结论。
+
+- **v4**：把 Context Precision / Recall 打到 1.0
   1. `utils/context_guard.py`：修 `_keywords`（原来逐句列完 4/3/2 字再截断 32 个，第一个短句吃满配额，
      第二个短句里的专有名词进不了词表，`name_hits` 全盘失效）；新增 `missing_names` / `price_gaps` /
      `has_amount_near` / `is_price_query`，兄弟块扩散从"相关就补"改成"缺口才补"。
   2. `nodes/rerank.py`：扩散判据改为**信息缺口**——问价格时看"名字在但金额不在"（Q6 有"坐环保车到
      百龙天梯"却没有票价，旧逻辑判信息完备，模型只能答"不需要另外花钱"）；其余看"点名实体在不在上下文"。
-  3. `utils/text_clean.py`：跨页表格会重复印"点位/价格/说明"，删掉第二份列名与分页标题，把表接上
-     （Q2 原来停在"郭庄"，漏"印象西湖演出 320 元起"）。
-  4. `nodes/answer_output.py`：新增 `missing_priced_items` + 一次补全调用，答案漏掉带价条目时补一次。
-  5. `prompt/query_prompt.py`：加"分页表要读完""二选一只能给一个结论""禁编评价性尾句""输出前五条自检"。
-  6. `eval.py`：CP/CR 换中文判定 instruction + 中文示例（英文 prompt 判中文语料系统性偏严）；
+  3. `eval.py`：CP/CR 换中文判定 instruction + 中文示例（英文 prompt 判中文语料系统性偏严，Q9 曾 CP=0）；
      `model_copy` → `deepcopy`（ragas 的 PydanticPrompt 是 pydantic v1 兼容模型）。
-  7. `tools/build_qa_v3.py`：标准答案对齐"问题真正问的"，删掉预约量/爽约、爬山时长、周一闭馆、
-     环保车排队、普速/长途大巴、基准价拆分等没问也没检索到的补充句；Q5 补 D4。
 
-  实测（`qa_v3_10`，10 题）：**Faithfulness 0.992 / AR 0.750 / CP 1.000 / CR 1.000 / AC 0.879**，
-  平均耗时 6.9s。同一批题在 v3 是 F .883 / AR .832 / CP .940 / CR .833 / AC .569。
+  实测（`qa_v3_10`，10 题）：CP 0.831→1.000、CR 0.907→0.980、AC 0.732→0.780。
 
 - **v3.1**：库与测试集整体重来一遍
   1. `tools/reset_storage.py` 清空 Milvus / MinIO / MongoDB 的项目数据（`trainRAG_chunks`、`trainRAG_item_names`、
