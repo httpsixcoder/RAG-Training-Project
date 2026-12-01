@@ -147,14 +147,21 @@ class AIClients(BaseClientManager):
             if response_format:
                 model_kwargs['response_format'] = {"type": "json_object"}
 
+            # 文本生成默认 0.1（可控但保留表达力）；JSON 结构化输出保持 0，保证字段稳定
+            env_name = "LLM_JSON_TEMPERATURE" if response_format else "LLM_DEFAULT_TEMPERATURE"
+            try:
+                temperature = float(os.getenv(env_name, "0" if response_format else "0.1"))
+            except (TypeError, ValueError):
+                temperature = 0.0 if response_format else 0.1
+
             client = ChatOpenAI(
                 model_name=model_name,
                 openai_api_key=api_key,
                 openai_api_base=base_url,
-                temperature=0,
+                temperature=temperature,
                 model_kwargs=model_kwargs
             )
-            logger.info(f"ChatOpenAI LLM 客户端初始化成功")
+            logger.info(f"ChatOpenAI LLM 客户端初始化成功（temperature={temperature}）")
             return client
         except EnvironmentError:
             raise

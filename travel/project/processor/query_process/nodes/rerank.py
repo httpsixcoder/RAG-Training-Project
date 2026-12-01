@@ -83,17 +83,65 @@ class RerankNode(BaseNode):
         threshold = float(
             self.config.min_rerank_score_api if backend == "api" else self.config.min_rerank_score
         )
-        candidates = [c for c in candidates if c["score"] >= threshold]
-        top_n = int((state.get("options") or {}).get("top_n") or self.config.top_n)
-        top_n = max(1, min(top_n, int(self.config.rerank_max_top_k), 20))
-        candidates = candidates[:top_n]
+        gap_abs = float(
+            self.config.rerank_gap_abs_api if backend == "api" else self.config.rerank_gap_abs
+        )
+        min_keep, max_keep = self._keep_range(state)
+        # 1) 阈值做"软过滤"：过滤后不足 min_keep 时按高分补齐，保证最少条数
+        passed = [c for c in candidates if c["score"] >= threshold]
+        if len(passed) < min_keep:
+            passed = candidates[:min_keep]
+        # 2) 动态断崖截断：在 [min_keep, max_keep] 内找第一个显著落差处切分
+        candidates, cliff = self._cliff_cut(passed, min_keep, max_keep, gap_abs)
         for rank, item in enumerate(candidates, start=1):
             item["rank"] = rank
 
         stats["selected_count"] = len(candidates)
         stats["threshold"] = threshold
-        stats["top_n"] = top_n
+        stats["min_keep"] = min_keep
+        stats["max_keep"] = max_keep
+        stats["cliff"] = cliff
         return {"reranked_docs": candidates, "rerank_stats": stats}
+
+    def _keep_range(self, state: QueryGraphState) -> tuple[int, int]:
+        """最终保留条数区间：最少 min_keep，最多 min(max_keep, max_top_k, 请求 top_n)。"""
+        requested = int((state.get("options") or {}).get("top_n") or self.config.top_n)
+        max_keep = min(
+            int(self.config.rerank_max_keep),
+            int(self.config.rerank_max_top_k),
+            max(1, requested),
+            20,
+        )
+        min_keep = max(1, min(int(self.config.rerank_min_keep), max_keep))
+        return min_keep, max_keep
+
+    def _cliff_cut(
+        self, candidates: list[dict[str, Any]], min_keep: int, max_keep: int, gap_abs: float
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """按"第一断崖"截断。
+
+        在分数降序的前 max_keep 条里自上而下扫，第一个同时满足
+        ``落差 >= gap_abs`` 且 ``相对跌幅 >= gap_ratio`` 的位置即为断崖，
+        断崖以上保留；结果再夹到 [min_keep, max_keep]。
+        """
+        window = candidates[:max_keep]
+        count = len(window)
+        if count <= min_keep:
+            return window, {"cut": count, "reason": "too_few", "gap": None, "index": None}
+
+        gap_ratio = float(self.config.rerank_gap_ratio)
+        for index in range(count - 1):
+            gap = float(window[index]["score"]) - float(window[index + 1]["score"])
+            base = abs(float(window[index]["score"])) or 1e-6
+            if gap >= gap_abs and gap / base >= gap_ratio:
+                cut = max(min_keep, min(index + 1, max_keep))
+                return window[:cut], {
+                    "cut": cut,
+                    "reason": "cliff",
+                    "gap": round(gap, 4),
+                    "index": index + 1,
+                }
+        return window, {"cut": count, "reason": "no_cliff", "gap": None, "index": None}
 
     @staticmethod
     def _fallback_order(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:

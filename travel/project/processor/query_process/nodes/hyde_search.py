@@ -73,7 +73,11 @@ class HyDeSearchNode(BaseNode):
             if state.get("knowledge_group_id"):
                 expr, expr_params = "knowledge_group_id == {gid}", {"gid": str(state["knowledge_group_id"])}
 
-            limit = int((state.get("options") or {}).get("top_k") or self.config.hyde_search_limit)
+            # HyDE 路同样固定取前 N 条，与混合检索保持同口径
+            limit = max(1, min(
+                int((state.get("options") or {}).get("top_k") or self.config.hyde_search_limit),
+                int(self.config.hyde_search_limit),
+            ))
             requests = create_hybrid_search_requests(
                 dense_vector=vectors["dense"][0],
                 sparse_vector=vectors["sparse"][0],

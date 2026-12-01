@@ -35,9 +35,12 @@ class WebSearchMcpNode(BaseNode):
 
         try:
             search_fn = self._search_fn or state.get("_search_fn")
+            limit = max(1, int(self.config.web_search_limit))
             pages = (search_fn(query) if search_fn else asyncio.run(self._call_web_search_mcp(query)))
             candidates = [normalize_web_page(page, rank) for rank, page in enumerate(pages or [], start=1)]
             candidates = [c for c in candidates if c.get("text") or c.get("url")]
+            # 联网结果只保留前 N 条，防止非权威长尾页面挤占重排配额
+            candidates = candidates[:limit]
             stats["candidate_count"] = len(candidates)
             return {"web_search_docs": candidates, "mcp_stats": stats}
         except Exception as exc:
@@ -69,7 +72,7 @@ class WebSearchMcpNode(BaseNode):
                 return []
             result = await server.call_tool(
                 tool_name,
-                {"query": rewritten_query, "count": 5},
+                {"query": rewritten_query, "count": max(1, int(self.config.web_search_limit))},
             )
             text = result.content[0].text if getattr(result, "content", None) else ""
             data = json.loads(text) if text else {}

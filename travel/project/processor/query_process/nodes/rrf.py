@@ -24,7 +24,11 @@ class RrfNode(BaseNode):
             rrf_k = self.config.rrf_k
 
         merged = rrf_merge(vector_chunks, hyde_chunks, rrf_k)
-        max_results = max(int(self.config.rrf_max_results), 1)
+        # RRF 融合后只保留前 N 条进入重排
+        max_results = max(1, min(
+            int((state.get("options") or {}).get("top_k") or self.config.rrf_max_results),
+            int(self.config.rrf_max_results),
+        ))
         merged = merged[:max_results]
         return {
             "rrf_chunks": merged,

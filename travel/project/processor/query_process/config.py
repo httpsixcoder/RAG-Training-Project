@@ -40,10 +40,11 @@ class QueryConfig:
     """查询配置。"""
 
     # ==================== 检索参数（对齐 API RetrievalOptions） ====================
-    top_k: int = field(default_factory=lambda: _env_int("QUERY_TOP_K", 20))
+    # top_k 是每路检索的召回条数（混合检索/向量路与 HyDE 路共用），也是硬上限
+    top_k: int = field(default_factory=lambda: _env_int("QUERY_TOP_K", 5))
     top_n: int = field(default_factory=lambda: _env_int("QUERY_TOP_N", 5))
     rrf_k: int = field(default_factory=lambda: _env_int("RRF_K", 60))
-    rrf_max_results: int = field(default_factory=lambda: _env_int("RRF_MAX_RESULTS", 20))
+    rrf_max_results: int = field(default_factory=lambda: _env_int("RRF_MAX_RESULTS", 5))
     enable_hyde: bool = field(default_factory=lambda: _env_bool("ENABLE_HYDE", True))
     enable_mcp: bool = field(default_factory=lambda: _env_bool("ENABLE_MCP", True))
     enable_spot_recognition: bool = field(
@@ -57,9 +58,16 @@ class QueryConfig:
     history_limit: int = field(default_factory=lambda: _env_int("HISTORY_LIMIT", 6))
 
     # ==================== Rerank / 兜底 ====================
-    rerank_max_top_k: int = field(default_factory=lambda: _env_int("RERANK_MAX_TOP_K", 10))
-    rerank_min_top_k: int = field(default_factory=lambda: _env_int("RERANK_MIN_TOP_K", 1))
+    # 最终保留条数由"断崖截断 + [min_keep, max_keep] 夹取"决定
+    rerank_min_keep: int = field(default_factory=lambda: _env_int("RERANK_MIN_KEEP", 3))
+    rerank_max_keep: int = field(default_factory=lambda: _env_int("RERANK_MAX_KEEP", 5))
+    rerank_max_top_k: int = field(default_factory=lambda: _env_int("RERANK_MAX_TOP_K", 5))
+    # 断崖判定：相邻分数落差 >= gap_abs 且 相对跌幅 >= gap_ratio，才算一次"断崖"
     rerank_gap_abs: float = field(default_factory=lambda: _env_float("RERANK_GAP_ABS", 0.15))
+    rerank_gap_abs_api: float = field(
+        default_factory=lambda: _env_float("RERANK_GAP_ABS_API", 0.05)
+    )
+    rerank_gap_ratio: float = field(default_factory=lambda: _env_float("RERANK_GAP_RATIO", 0.25))
     min_rerank_score: float = field(
         default_factory=lambda: _env_float("MIN_RERANK_SCORE", 0.20)
     )
@@ -78,9 +86,10 @@ class QueryConfig:
 
     # ==================== 检索 / 向量 ====================
     embedding_search_limit: int = field(
-        default_factory=lambda: _env_int("EMBEDDING_SEARCH_LIMIT", 20)
+        default_factory=lambda: _env_int("EMBEDDING_SEARCH_LIMIT", 5)
     )
-    hyde_search_limit: int = field(default_factory=lambda: _env_int("HYDE_SEARCH_LIMIT", 20))
+    hyde_search_limit: int = field(default_factory=lambda: _env_int("HYDE_SEARCH_LIMIT", 5))
+    web_search_limit: int = field(default_factory=lambda: _env_int("WEB_SEARCH_LIMIT", 5))
     query_embedding_dim: int = field(
         default_factory=lambda: _env_int("QUERY_EMBEDDING_DIM", 1024)
     )

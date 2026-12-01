@@ -31,7 +31,11 @@ class VectorSearchNode(BaseNode):
         started = time.time()
         query = (state.get("rewritten_query") or state.get("original_query") or "").strip()
         opts = state.get("options") or {}
-        limit = int(opts.get("top_k") or self.config.embedding_search_limit)
+        # 混合检索（dense+sparse）每路固定取前 N 条，N 由配置硬上限兜住
+        limit = max(1, min(
+            int(opts.get("top_k") or self.config.embedding_search_limit),
+            int(self.config.embedding_search_limit),
+        ))
         stats: dict[str, Any] = {"enabled": True, "candidate_count": 0, "latency_ms": 0, "error": None}
 
         if not query:
