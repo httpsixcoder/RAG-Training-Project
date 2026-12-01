@@ -22,6 +22,7 @@ from prompt.query_prompt import ANSWER_PROMPT, CLARIFY_ANSWER_TEMPLATE, FALLBACK
 from utils.client.ai_clients import AIClients
 from utils.sse_util import SSEEvent, push_sse_event
 from utils.task_util import get_node_durations
+from utils.text_clean import clean_chunk_text
 
 
 def _history_text(history: list[dict[str, Any]] | None, budget: int = 2000) -> str:
@@ -41,19 +42,44 @@ def _history_text(history: list[dict[str, Any]] | None, budget: int = 2000) -> s
 
 
 def _context_text(docs: list[dict[str, Any]], budget: int) -> str:
+    """按"本地语料优先、联网补充"的顺序拼上下文。
+
+    重排是按相关度排的，但云端 rerank 天然给网页高分，若按分数顺序把网页放在最前，
+    模型会先锚定网页数字，再和语料拼接，容易产出"08:00 到 18:30"这种混合错误。
+    这里把不带（网络）标记的语料排到前面，让"文档优先"的规则在结构上成立。
+    """
+    local = [d for d in docs if str(d.get("type") or "").lower() != "web"]
+    web = [d for d in docs if str(d.get("type") or "").lower() == "web"]
     blocks: list[str] = []
     used = 0
-    for doc in docs:
+    for index, doc in enumerate([*local, *web], start=1):
         source = doc.get("doc_name") or "资料"
         page = doc.get("page_no")
-        header = f"[{doc.get('rank', len(blocks) + 1)}] {source}" + (f"（第{page}页）" if page else "")
-        text = str(doc.get("text") or doc.get("content") or "").strip()
+        tag = "（网络）" if str(doc.get("type") or "").lower() == "web" else ""
+        header = f"[{index}] {source}{tag}" + (f"（第{page}页）" if page else "")
+        text = clean_chunk_text(str(doc.get("text") or doc.get("content") or "").strip())
         block = f"{header}\n{text}"
         if used + len(block) > budget:
             break
         blocks.append(block)
         used += len(block)
     return "\n\n".join(blocks)
+
+
+# 有些模型仍会自作主张补"依据来源：[1][2]"这类尾注，这里兜底剥掉
+_SOURCE_NOTE = re.compile(
+    r"\n[ \t>]*[（(]?(?:依据来源|参考来源|参考资料|参考内容|信息来源|来源)[）)]?[ \t]*[:：][^\n]{0,80}$"
+)
+
+
+def _strip_source_note(answer: str) -> str:
+    text = (answer or "").rstrip()
+    for _ in range(3):
+        stripped = _SOURCE_NOTE.sub("", text).rstrip()
+        if stripped == text:
+            break
+        text = stripped
+    return text
 
 
 def _usage_of(response: Any, prompt: str, answer: str) -> dict[str, int]:
@@ -77,6 +103,19 @@ class AnswerOutputNode(BaseNode):
     def __init__(self, config=None, llm_client: Any = None):
         super().__init__(config)
         self._llm_client = llm_client
+
+    def _with_token_limit(self, llm: Any) -> Any:
+        """给答案生成加长度上限：答案越长，多余断言越多，正确性反而被拉低。"""
+        try:
+            limit = int(getattr(self.config, "answer_max_tokens", 0) or 0)
+        except (TypeError, ValueError):
+            limit = 0
+        if limit <= 0 or not hasattr(llm, "bind"):
+            return llm
+        try:
+            return llm.bind(max_tokens=limit)
+        except Exception:
+            return llm
 
     def _retrieval_info(self, state: QueryGraphState) -> dict[str, Any]:
         stats = state.get("route_stats") or {}
@@ -170,6 +209,7 @@ class AnswerOutputNode(BaseNode):
             )
             try:
                 llm = self._llm_client or state.get("_llm_client") or AIClients.get_llm_openai(response_format=False)
+                llm = self._with_token_limit(llm)
                 messages = [SystemMessage(content="你是旅游知识库问答助手。"), HumanMessage(content=prompt)]
                 if state.get("is_stream") and state.get("task_id"):
                     pieces: list[str] = []
@@ -186,6 +226,7 @@ class AnswerOutputNode(BaseNode):
                     usage = _usage_of(response, prompt, answer)
                 if not answer:
                     raise ValueError("LLM 返回空回答")
+                answer = _strip_source_note(answer)
             except Exception as exc:
                 self.logger.error(f"答案生成失败: {exc}")
                 answer = FALLBACK_ANSWERS["retrieval_error"]

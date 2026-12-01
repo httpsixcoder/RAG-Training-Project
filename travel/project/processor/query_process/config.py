@@ -61,6 +61,11 @@ class QueryConfig:
         default_factory=lambda: _env_int("MAX_CONTEXT_CHARS", 12000)
     )
     history_limit: int = field(default_factory=lambda: _env_int("HISTORY_LIMIT", 6))
+    # 答案长度硬上限：不限制时模型会把 5 条上下文里的优惠价、套票、周边店全写进来，
+    # 答案越长，Answer Correctness 的"多余断言"越多（实测 0.35~0.52）。
+    answer_max_tokens: int = field(
+        default_factory=lambda: _env_int("ANSWER_MAX_TOKENS", 600)
+    )
 
     # ==================== Rerank / 兜底 ====================
     # 最终保留条数由"断崖截断 + [min_keep, max_keep] 夹取"决定
@@ -75,6 +80,19 @@ class QueryConfig:
     rerank_gap_ratio: float = field(default_factory=lambda: _env_float("RERANK_GAP_RATIO", 0.25))
     min_rerank_score: float = field(
         default_factory=lambda: _env_float("MIN_RERANK_SCORE", 0.20)
+    )
+    # 最终上下文里的"联网结果"配额：网页长文关键词密集，云端 rerank 天然给高分，
+    # 不设上限会把本地语料（权威、可引用、无版权风险）整条挤出去。
+    # 实测：同一问题网页 0.82~0.88，语料 0.50~0.55 → 不配额时 5 条上下文全是网页。
+    # 默认 1：只让 1 条网页进入上下文（实测 2 条时仍会出现"上岛时间 vs 开放时间"的混用）。
+    # 设为 >= rerank_max_keep 即退回"纯断崖截断"的旧行为。
+    web_max_in_context: int = field(
+        default_factory=lambda: _env_int("WEB_MAX_IN_CONTEXT", 1)
+    )
+    # 本地语料进入上下文的分数下限：低于该值的本地块让位给联网结果，
+    # 避免"为了保本地"塞进不相关的内容。
+    local_min_score_for_context: float = field(
+        default_factory=lambda: _env_float("LOCAL_MIN_SCORE_FOR_CONTEXT", 0.25)
     )
     # 重排后端：api=云端 gte-rerank（默认，不占显存）；local=本地 BGE-Reranker；
     # off=不重排，直接按 RRF/向量分排序。

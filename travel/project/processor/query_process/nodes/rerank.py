@@ -13,6 +13,7 @@ from processor.query_process.base import BaseNode
 from processor.query_process.candidate import dedupe, finalize_scores
 from processor.query_process.state import QueryGraphState
 from utils.client.ai_clients import AIClients
+from utils.text_clean import clean_chunk_text
 
 
 class RerankNode(BaseNode):
@@ -28,8 +29,12 @@ class RerankNode(BaseNode):
 
     def _score(self, query: str, candidates: list[dict[str, Any]],
                state: QueryGraphState) -> list[float]:
-        """按配置的重排后端打分；返回与 candidates 同序的分数。"""
-        texts = [str(c.get("text") or c.get("content") or "") for c in candidates]
+        """按配置的重排后端打分；返回与 candidates 同序的分数。
+
+        打分前先剥掉 chunk 里重复的页眉/元数据模板：这段噪声每块都有，
+        会把"真正回答问题的正文"稀释掉（实测同一段答案 0.50 → 0.55 以上）。
+        """
+        texts = [clean_chunk_text(str(c.get("text") or c.get("content") or "")) for c in candidates]
         pairs = [(query, text) for text in texts]
         injected = state.get("_rerank_fn") or self._rerank_client
         backend = self._backend()
@@ -91,8 +96,18 @@ class RerankNode(BaseNode):
         passed = [c for c in candidates if c["score"] >= threshold]
         if len(passed) < min_keep:
             passed = candidates[:min_keep]
-        # 2) 动态断崖截断：在 [min_keep, max_keep] 内找第一个显著落差处切分
-        candidates, cliff = self._cliff_cut(passed, min_keep, max_keep, gap_abs)
+
+        # 2) 来源配额：本地语料保底，联网结果最多占 web_quota 条
+        web_quota = self._web_quota(max_keep)
+        if web_quota >= max_keep:
+            # 配额关闭：沿用"动态断崖截断"
+            candidates, cliff = self._cliff_cut(passed, min_keep, max_keep, gap_abs)
+            quota_stats: dict[str, Any] = {"enabled": False}
+        else:
+            candidates, quota_stats = self._select_by_source(passed, min_keep, max_keep, web_quota)
+            # 断崖仍作为可观测指标记录（不再直接决定条数，避免把唯一的本地命中切掉）
+            _, cliff = self._cliff_cut(passed, min_keep, max_keep, gap_abs)
+
         for rank, item in enumerate(candidates, start=1):
             item["rank"] = rank
 
@@ -101,7 +116,81 @@ class RerankNode(BaseNode):
         stats["min_keep"] = min_keep
         stats["max_keep"] = max_keep
         stats["cliff"] = cliff
+        stats["source_quota"] = quota_stats
         return {"reranked_docs": candidates, "rerank_stats": stats}
+
+    def _web_quota(self, max_keep: int) -> int:
+        """最终上下文允许的联网结果条数（>= max_keep 表示不启用配额）。"""
+        try:
+            quota = int(getattr(self.config, "web_max_in_context", 2))
+        except (TypeError, ValueError):
+            quota = 2
+        return max(0, min(quota, max_keep))
+
+    def _select_by_source(
+        self, candidates: list[dict[str, Any]], min_keep: int, max_keep: int, web_quota: int
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """按来源配额挑选最终上下文。
+
+        规则（云端 rerank 给网页 0.8+、给语料 0.5 左右，不配额时语料会被整条挤掉）：
+        1. 本地语料先占 ``max_keep - web_quota`` 个名额，按分数取；
+        2. 联网结果最多 ``web_quota`` 条，按分数取；
+        3. 名额没满时用剩余高分项补齐，联网总数仍不超过配额；
+        4. 本地全部低于 ``local_min_score_for_context`` 时不硬塞，退回纯联网结果。
+        """
+        floor = 0.0
+        try:
+            floor = float(getattr(self.config, "local_min_score_for_context", 0.25) or 0.0)
+        except (TypeError, ValueError):
+            floor = 0.0
+
+        def is_web(item: dict[str, Any]) -> bool:
+            return str(item.get("type") or "").lower() == "web"
+
+        local = [c for c in candidates if not is_web(c)]
+        web = [c for c in candidates if is_web(c)]
+        local_ok = [c for c in local if float(c.get("score") or 0) >= floor]
+
+        stats: dict[str, Any] = {
+            "enabled": True, "web_quota": web_quota, "local_floor": floor,
+            "local_available": len(local), "web_available": len(web),
+        }
+
+        if not local_ok:
+            picked = web[:max_keep] or local[:max_keep]
+            stats.update({"local_kept": 0, "web_kept": len(picked), "degraded": "no_local_above_floor"})
+            return picked, stats
+
+        local_slots = max(1, max_keep - web_quota)
+        merged: list[dict[str, Any]] = local_ok[:local_slots]
+        merged.extend(web[:web_quota])
+
+        # 补齐：本地条数不足时用剩余候选填满，联网仍受配额约束；
+        # 低于 local_floor 的候选只在"还没凑够 min_keep"时才允许补位，避免塞噪声。
+        if len(merged) < max_keep:
+            used = {id(item) for item in merged}
+            web_used = sum(1 for item in merged if is_web(item))
+            for item in candidates:
+                if len(merged) >= max_keep:
+                    break
+                if id(item) in used:
+                    continue
+                if is_web(item) and web_used >= web_quota:
+                    continue
+                if float(item.get("score") or 0) < floor and len(merged) >= min_keep:
+                    break
+                merged.append(item)
+                used.add(id(item))
+                if is_web(item):
+                    web_used += 1
+
+        merged.sort(key=lambda x: float(x.get("score") or 0), reverse=True)
+        merged = merged[:max_keep]
+        stats.update({
+            "local_kept": sum(1 for item in merged if not is_web(item)),
+            "web_kept": sum(1 for item in merged if is_web(item)),
+        })
+        return merged, stats
 
     def _keep_range(self, state: QueryGraphState) -> tuple[int, int]:
         """最终保留条数区间：最少 min_keep，最多 min(max_keep, max_top_k, 请求 top_n)。"""
