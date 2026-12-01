@@ -15,7 +15,7 @@
     { key: 'citations', label: '引用整理', desc: '去重、排序与落位' },
     { key: 'done', label: '完成', desc: '消息落库与统计' }
   ];
-  const FALLBACK_TEXT = { no_hit: '未命中', low_confidence: '低置信', retrieval_error: '检索失败' };
+  const FALLBACK_TEXT = { no_hit: '未命中', low_confidence: '低置信', retrieval_error: '检索失败', need_clarify: '未识别景点' };
 
   const el = function (id) { return document.getElementById(id); };
 

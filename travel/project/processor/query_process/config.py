@@ -50,6 +50,11 @@ class QueryConfig:
     enable_spot_recognition: bool = field(
         default_factory=lambda: _env_bool("ENABLE_SPOT_RECOGNITION", True)
     )
+    # 提问完整性校验：识别不出景点/城市（含只打招呼、只问"推荐一下"）时，
+    # 不检索、不生成，直接回澄清话术让用户补充地点
+    enable_clarify_guard: bool = field(
+        default_factory=lambda: _env_bool("ENABLE_CLARIFY_GUARD", True)
+    )
 
     # ==================== 文本与历史 ====================
     max_context_chars: int = field(
@@ -112,9 +117,11 @@ class QueryConfig:
     default_model: str = field(default_factory=lambda: os.getenv("LLM_DEFAULT_MODEL", "qwen-flash"))
     item_model: str = field(default_factory=lambda: os.getenv("ITEM_MODEL", "qwen-flash"))
     milvus_url: str = field(default_factory=lambda: os.getenv("MILVUS_URL", ""))
-    chunks_collection: str = field(default_factory=lambda: os.getenv("CHUNKS_COLLECTION", ""))
+    chunks_collection: str = field(
+        default_factory=lambda: os.getenv("CHUNKS_COLLECTION", "trainRAG_chunks")
+    )
     item_name_collection: str = field(
-        default_factory=lambda: os.getenv("ITEM_NAME_COLLECTION", "")
+        default_factory=lambda: os.getenv("ITEM_NAME_COLLECTION", "trainRAG_item_names")
     )
     mcp_dashscope_base_url: str = field(
         default_factory=lambda: os.getenv("MCP_DASHSCOPE_BASE_URL", "")

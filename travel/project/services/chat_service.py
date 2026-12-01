@@ -1,7 +1,7 @@
 """对话检索服务层。
 
 职责：
-1. 会话/消息的内存仓储（接口形状对齐 API 文档，生产可替换为 MongoDB）；
+1. 会话/消息仓储（MongoDB 持久化，见 services/history_store.py，不可用时内存兜底）；
 2. 组装 QueryGraphState 并调用查询图；
 3. 补全引用 URL、落消息、按前端契约推送 SSE 事件；
 4. 记录每个节点的 before/after 快照，供调试与任务接口查询。
@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import os
-import threading
 import uuid
 from typing import Any, Optional
 
@@ -27,6 +26,7 @@ from processor.query_process.nodes.web_search_mcp import WebSearchMcpNode
 from processor.query_process.query_progress import get_query_progress_store
 from processor.query_process.state import create_default_state
 from utils.sse_util import SSEEvent, push_sse_event
+from services.history_store import ChatHistoryStore
 
 
 class ChatServiceError(Exception):
@@ -49,11 +49,9 @@ def _uid(prefix: str) -> str:
 
 class ChatService:
     def __init__(self) -> None:
-        self._sessions: dict[str, dict[str, Any]] = {}
-        self._messages: dict[str, list[dict[str, Any]]] = {}
+        self._history_store = ChatHistoryStore()
         self._graph = create_query_grapy()
         self._store = get_query_progress_store()
-        self._lock = threading.RLock()
 
     # ------------------------------ 会话 ------------------------------
     def create_session(self, title: Optional[str] = None,
@@ -68,22 +66,17 @@ class ChatService:
             "created_at": now,
             "updated_at": now,
         }
-        with self._lock:
-            self._sessions[session_id] = session
-            self._messages[session_id] = []
-        return dict(session)
+        return self._history_store.create_session(session)
 
     def _session(self, session_id: str) -> dict[str, Any]:
-        with self._lock:
-            session = self._sessions.get(session_id)
+        session = self._history_store.get_session(session_id)
         if session is None:
             raise ChatServiceError(40421, 404, "会话不存在或不属于当前用户")
         return session
 
     def get_session(self, session_id: str) -> dict[str, Any]:
         session = dict(self._session(session_id))
-        with self._lock:
-            msgs = list(self._messages.get(session_id, []))
+        msgs = self._history_store.list_messages(session_id)
         session["message_count"] = len(msgs)
         session["last_message_preview"] = (
             str(msgs[-1].get("content") or "")[:50] if msgs else None
@@ -99,13 +92,12 @@ class ChatService:
         sort = str(params.get("sort") or "updated_at:desc")
         reverse = sort.endswith("desc")
         field = "created_at" if sort.startswith("created_at") else "updated_at"
-        with self._lock:
-            items = [self.get_session(sid) for sid in self._sessions]
+        items = [self.get_session(s["id"]) for s in self._history_store.list_sessions()]
         if keyword:
             items = [s for s in items if keyword in s["title"]]
         if group_id:
             items = [s for s in items if s.get("knowledge_group_id") == group_id]
-        items.sort(key=lambda s: s.get(field, ""), reverse=reverse)
+        items.sort(key=lambda s: s.get(field) or "", reverse=reverse)
         total = len(items)
         return {
             "total": total, "page": page, "page_size": page_size,
@@ -119,19 +111,21 @@ class ChatService:
         session = self._session(session_id)
         session["title"] = title
         session["updated_at"] = _iso()
+        self._history_store.update_session(
+            session_id, {"title": session["title"], "updated_at": session["updated_at"]}
+        )
         return dict(session)
 
     def delete_session(self, session_id: str) -> None:
         self._session(session_id)
-        with self._lock:
-            self._sessions.pop(session_id, None)
-            self._messages.pop(session_id, None)
+        self._history_store.delete_session(session_id)
 
     # ------------------------------ 消息 ------------------------------
     def _add_message(self, session_id: str, role: str, content: str = "",
                      citations: Optional[list] = None, status: str = "completed",
                      latency_ms: Optional[int] = None, **extra: Any) -> str:
         message_id = _uid("msg")
+        now = datetime.now(timezone.utc)
         message = {
             "id": message_id,
             "session_id": session_id,
@@ -140,28 +134,21 @@ class ChatService:
             "citations": citations or [],
             "status": status,
             "latency_ms": latency_ms,
-            "created_at": _iso(),
+            "created_at": _iso(now),
+            "ts": now.timestamp(),
             **extra,
         }
-        with self._lock:
-            self._messages.setdefault(session_id, []).append(message)
-            self._sessions[session_id]["updated_at"] = message["created_at"]
-        return message_id
+        return self._history_store.add_message(message)
 
     def _update_message(self, session_id: str, message_id: str, **fields: Any) -> None:
-        with self._lock:
-            for message in self._messages.get(session_id, []):
-                if message["id"] == message_id:
-                    message.update(fields)
-                    break
+        self._history_store.update_message(session_id, message_id, fields)
 
     def list_messages(self, session_id: str, params: dict[str, Any]) -> dict[str, Any]:
         self._session(session_id)
         page = max(1, int(params.get("page") or 1))
         page_size = max(1, min(100, int(params.get("page_size") or 20)))
         order = str(params.get("order") or "asc").lower()
-        with self._lock:
-            items = [dict(m) for m in self._messages.get(session_id, [])]
+        items = self._history_store.list_messages(session_id)
         items.sort(key=lambda m: (m["created_at"], m["id"]), reverse=(order == "desc"))
         total = len(items)
         return {
@@ -170,8 +157,7 @@ class ChatService:
         }
 
     def _history(self, session_id: str, limit: int) -> list[dict[str, Any]]:
-        with self._lock:
-            msgs = [dict(m) for m in self._messages.get(session_id, [])]
+        msgs = self._history_store.list_messages(session_id)
         usable = {m["id"] for m in msgs if m["status"] in {"completed", "fallback"}}
         pairs: list[dict[str, Any]] = []
         for index, msg in enumerate(msgs):
@@ -195,7 +181,7 @@ class ChatService:
             from utils.client.storage_clients import StorageClients
 
             client = StorageClients.get_minio_client()
-            bucket = os.getenv("BUCKET_NAME", "raw-docs")
+            bucket = os.getenv("BUCKET_NAME", "trainrag-raw-docs")
             key = source_path
             prefix = bucket + "/"
             if key.startswith(prefix):
@@ -356,7 +342,8 @@ class ChatService:
                 })
             raise ChatServiceError(50321, 503, f"查询流程失败：{exc}") from exc
 
-        docs = final.get("reranked_docs") or []
+        need_clarify = bool(final.get("need_clarify"))
+        docs = [] if need_clarify else (final.get("reranked_docs") or [])
         citations = self._enrich_citations(final.get("citations") or [], docs)
         retrieval = self._retrieval_from_state(final)
         answer = final.get("answer") or ""
@@ -401,6 +388,8 @@ class ChatService:
             "citations": citations,
             "fallback": fallback,
             "fallback_reason": fallback_reason,
+            "need_clarify": need_clarify,
+            "clarify_reason": final.get("clarify_reason"),
             "retrieval": retrieval,
             "usage": final.get("usage") or {},
             "latency_ms": latency_ms,
@@ -426,6 +415,20 @@ class ChatService:
 
         # 只跑到重排，不生成回答、不写会话
         state.update(ItemNameConfirmNode()(state))
+        if state.get("need_clarify"):
+            # 认不出景点：三路检索直接跳过，省掉无意义的召回与重排
+            skipped = {"enabled": False, "skipped": True, "reason": "need_clarify"}
+            return {
+                "question": question,
+                "rewritten_question": state.get("rewritten_query") or question,
+                "spots": state.get("spots") or [],
+                "need_clarify": True,
+                "clarify_reason": state.get("clarify_reason"),
+                "options_used": opts,
+                "routes": {"vector": dict(skipped), "hyde": dict(skipped), "mcp": dict(skipped)},
+                "candidates": [],
+                "latency_ms": 0,
+            }
         vector: dict[str, Any] = {"embedding_chunks": [], "vector_stats": {"enabled": True, "error": "disabled"}}
         hyde: dict[str, Any] = {"hyde_embedding_chunks": [], "hyde_stats": {"enabled": opts["enable_hyde"], "error": "disabled"}}
         web: dict[str, Any] = {"web_search_docs": [], "mcp_stats": {"enabled": opts["enable_mcp"], "error": "disabled"}}

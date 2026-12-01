@@ -59,6 +59,8 @@ class ChatData(BaseModel):
     citations: list[CitationItem] = Field(default_factory=list)
     fallback: bool = False
     fallback_reason: Optional[str] = None
+    need_clarify: bool = False
+    clarify_reason: Optional[str] = None
     retrieval: RetrievalInfo = Field(default_factory=RetrievalInfo)
     usage: dict[str, int] = Field(default_factory=dict)
     latency_ms: int = 0

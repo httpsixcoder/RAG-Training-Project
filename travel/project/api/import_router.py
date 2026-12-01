@@ -190,6 +190,10 @@ def create_app() -> FastAPI:
     from api.eval_router import register_eval_router
 
     register_eval_router(app)
+    # 离线评估结果路由：只读 EvaluationAndOptimization/results 下的 CSV
+    from api.eval_local_router import register_eval_local_router
+
+    register_eval_local_router(app)
     if FRONT_DIR.exists():
         app.mount("/front", StaticFiles(directory=str(FRONT_DIR), html=True), name="front")
     return app

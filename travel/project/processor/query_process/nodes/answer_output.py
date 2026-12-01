@@ -18,7 +18,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from processor.query_process.base import BaseNode
 from processor.query_process.candidate import to_citation
 from processor.query_process.state import QueryGraphState
-from prompt.query_prompt import ANSWER_PROMPT, FALLBACK_ANSWERS
+from prompt.query_prompt import ANSWER_PROMPT, CLARIFY_ANSWER_TEMPLATE, FALLBACK_ANSWERS
 from utils.client.ai_clients import AIClients
 from utils.sse_util import SSEEvent, push_sse_event
 from utils.task_util import get_node_durations
@@ -109,7 +109,8 @@ class AnswerOutputNode(BaseNode):
 
     def process(self, state: QueryGraphState) -> dict[str, Any]:
         started = time.time()
-        docs = state.get("reranked_docs") or []
+        need_clarify = bool(state.get("need_clarify"))
+        docs = [] if need_clarify else (state.get("reranked_docs") or [])
         citations = [to_citation(doc) for doc in docs]
         retrieval = self._retrieval_info(state)
         # 三路统计由各检索节点返回，这里聚合到 state
@@ -125,7 +126,10 @@ class AnswerOutputNode(BaseNode):
         score_threshold = float(
             self.config.min_rerank_score_api if backend == "api" else self.config.min_rerank_score
         )
-        if not docs:
+        if need_clarify:
+            # 认不出景点/城市：不检索、不生成，只回澄清话术
+            fallback, reason = True, "need_clarify"
+        elif not docs:
             fallback, reason = True, "retrieval_error" if retrieval["degraded_routes"] and len(retrieval["degraded_routes"]) >= 3 else "no_hit"
         elif float(docs[0].get("score") or 0.0) < score_threshold:
             fallback, reason = True, "low_confidence"
@@ -138,7 +142,20 @@ class AnswerOutputNode(BaseNode):
                 "retrieval": retrieval,
             })
 
-        if fallback:
+        if need_clarify:
+            answer = CLARIFY_ANSWER_TEMPLATE.format(
+                question=state.get("original_query") or state.get("rewritten_query") or ""
+            )
+            usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+            prompt = ""
+            # 流式模式下前端靠 delta 渲染正文，这里补一条即可（不走 LLM 流式）
+            if state.get("is_stream") and state.get("task_id"):
+                push_sse_event(state["task_id"], SSEEvent.DELTA, {"content": answer})
+            self.logger.info(
+                f"提问信息不足，返回澄清话术: reason={state.get('clarify_reason')} "
+                f"query={state.get('original_query')!r}"
+            )
+        elif fallback:
             answer = FALLBACK_ANSWERS.get(reason or "no_hit", FALLBACK_ANSWERS["no_hit"])
             usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
             prompt = ""

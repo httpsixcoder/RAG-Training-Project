@@ -39,11 +39,13 @@ class ImportConfig:
     default_chunk_size: int = field(default_factory=lambda: int(os.getenv("CHUNK_SIZE", "1000")))
     default_chunk_overlap: int = field(default_factory=lambda: int(os.getenv("CHUNK_OVERLAP", "100")))
     chunks_collection: str = field(
-        default_factory=lambda: os.getenv("CHUNKS_COLLECTION") or "travel_chunks"
+        default_factory=lambda: os.getenv("CHUNKS_COLLECTION") or "trainRAG_chunks"
     )
-    raw_docs_bucket: str = field(default_factory=lambda: os.getenv("RAW_DOCS_BUCKET", "raw-docs"))
+    raw_docs_bucket: str = field(
+        default_factory=lambda: os.getenv("RAW_DOCS_BUCKET", "trainrag-raw-docs")
+    )
     extracted_images_bucket: str = field(
-        default_factory=lambda: os.getenv("EXTRACTED_IMAGES_BUCKET", "extracted-images")
+        default_factory=lambda: os.getenv("EXTRACTED_IMAGES_BUCKET", "trainrag-extracted-images")
     )
     source_url_prefix: str = field(default_factory=lambda: os.getenv("SOURCE_URL_PREFIX", ""))
     enable_vlm_default: bool = field(default_factory=lambda: _env_bool("ENABLE_VLM", False))

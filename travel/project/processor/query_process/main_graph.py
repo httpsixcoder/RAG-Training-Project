@@ -1,10 +1,12 @@
 """旅游 RAG 查询流程图。
 
-    start → spot_recognition → multi_search ┬→ vector ─┐
-                                           ├→ hyde ───┼→ join → rrf → rerank → answer → end
-                                           └→ mcp ────┘
+    start → spot_recognition ─┬→ (认不出景点) ──────────────→ answer(澄清话术) → end
+                              └→ multi_search ┬→ vector ─┐
+                                              ├→ hyde ───┼→ join → rrf → rerank → answer → end
+                                              └→ mcp ────┘
 
 三路检索可独立开关、独立降级；任何一路失败都不阻断主链路。
+识别不出景点/城市时短路到答案节点，只回澄清话术，不做检索与生成。
 """
 
 from __future__ import annotations

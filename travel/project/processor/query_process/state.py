@@ -52,6 +52,9 @@ class QueryGraphState(TypedDict):
     candidate_count: int
     reranked_count: int
     short_circuit: bool
+    # 提问信息不足（认不出景点/城市）：短路到答案节点，只回澄清话术，不检索不生成
+    need_clarify: bool
+    clarify_reason: str | None
     _rerank_fn: Any
     _embedding_client: Any
     _milvus_client: Any
@@ -100,6 +103,8 @@ DEFAULT_STATE: QueryGraphState = {
     "item_names": [],
     "spots": [],
     "short_circuit": False,
+    "need_clarify": False,
+    "clarify_reason": None,
     "_rerank_fn": None,
     "_embedding_client": None,
     "_milvus_client": None,

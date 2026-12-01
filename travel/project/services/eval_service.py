@@ -232,7 +232,7 @@ class EvalService:
             from pymilvus import MilvusClient
             import os
 
-            collection = os.getenv("CHUNKS_COLLECTION", "kb_chunks_v1")
+            collection = os.getenv("CHUNKS_COLLECTION", "trainRAG_chunks")
             try:
                 client = MilvusClient(os.getenv("MILVUS_URL", "http://127.0.0.1:19530"))
                 rows = client.query(collection_name=collection, filter="chunk_id != ''",

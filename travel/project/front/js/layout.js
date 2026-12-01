@@ -21,7 +21,8 @@
   const NAV = [
     { id: 'import', href: 'import.html', label: '文档导入', icon: ICONS.upload, hint: 'M1' },
     { id: 'chat', href: 'chat.html', label: '检索对话', icon: ICONS.chat, hint: 'M2' },
-    { id: 'evaluate', href: 'evaluate.html', label: '评估看板', icon: ICONS.chart, hint: 'M7' }
+    { id: 'evaluate', href: 'evaluate.html', label: '评估看板', icon: ICONS.chart, hint: 'M7' },
+    { id: 'eval-local', href: 'eval-local.html', label: '评估报告', icon: ICONS.chart, hint: 'RAGAS' }
   ];
 
   const MODE_TEXT = {

@@ -1,7 +1,7 @@
 """图片节点：扫描 Markdown 中的图片、可选 VLM 描述、上传 MinIO 并替换引用。
 
 旅游 RAG 与旧项目的差异：
-- 图片桶改为 extracted-images，对象路径按 doc_id 隔离；
+- 图片桶改为 trainrag-extracted-images，对象路径按 doc_id 隔离；
 - VLM 由 enable_vlm 控制，关闭时只做路径替换；
 - 记录每张图片的页码与来源 URL，供切块节点生成 image chunk；
 - 节点记录「替换前 / 替换后」的图片引用，便于前后对比。
@@ -302,7 +302,7 @@ class VLMSummarizer:
 
 
 class ImageUploader:
-    """上传图片到 MinIO extracted-images 桶，失败时保留本地路径。"""
+    """上传图片到 MinIO trainrag-extracted-images 桶，失败时保留本地路径。"""
 
     def __init__(self, logger: Logger, node_name: str):
         self.logger = logger
