@@ -312,46 +312,6 @@
     return '<div class="el-panel"><h3>五项指标雷达</h3><div class="el-chart" id="el-radar"></div></div>';
   }
 
-  function spotBlock(summary) {
-    const by = summary.by_spot || summary.by_category || {};
-    const names = Object.keys(by);
-    if (!names.length) return '';
-
-    function scoreOf(name) {
-      const m = (by[name] || {}).metrics || {};
-      const vals = METRICS.map(function (x) { return m[x.key]; })
-        .filter(function (v) { return v !== null && v !== undefined && !isNaN(Number(v)); });
-      if (!vals.length) return null;
-      return vals.reduce(function (a, b) { return a + Number(b); }, 0) / vals.length;
-    }
-
-    const bars = names.map(function (name) {
-      const score = scoreOf(name);
-      const width = score === null ? 0 : Math.max(2, Math.round(score * 100));
-      return '<div class="el-catbar"><span>' + esc(name) + '</span>' +
-        '<span class="track"><span class="fill" style="width:' + width + '%;background:' + tone(score) + '"></span></span>' +
-        '<span style="text-align:right;font-weight:600;color:' + tone(score) + '">' + fmt(score) + '</span></div>';
-    }).join('');
-
-    const head = METRICS.map(function (m) { return '<th>' + esc(m.short) + '</th>'; }).join('');
-    const rows = names.map(function (name) {
-      const item = by[name] || {};
-      const cells = METRICS.map(function (m) {
-        const v = (item.metrics || {})[m.key];
-        return '<td class="num" style="color:' + tone(v) + '">' + fmt(v) + '</td>';
-      }).join('');
-      return '<tr><td>' + esc(name) + '</td><td class="num">' + (item.samples || 0) + '</td>' + cells + '</tr>';
-    }).join('');
-
-    return '<div class="el-section"><h2>景点表现</h2>' +
-      '<div class="el-grid2">' +
-        '<div class="el-panel"><h3>景点均分</h3><div class="el-catbars">' + bars + '</div></div>' +
-        '<div class="el-panel"><h3>景点 × 指标</h3><div style="overflow:auto"><table class="el-table">' +
-          '<thead><tr><th>景点</th><th>样本</th>' + head + '</tr></thead><tbody>' + rows + '</tbody>' +
-        '</table></div></div>' +
-      '</div></div>';
-  }
-
   function detailRows(items) {
     return items.map(function (item) {
       const cells = METRICS.map(function (m) {
@@ -429,7 +389,6 @@
       '</div>' +
       metricCards(metrics) +
       '<div class="el-grid2">' + radarPanel(summary) + statsPanel(summary, items) + '</div>' +
-      spotBlock(summary) +
       '<div class="el-section"><h2>逐题明细</h2>' +
         '<div style="overflow:auto"><table class="el-table"><thead><tr>' +
           '<th>#</th><th>问题</th>' + head + '<th>耗时</th>' +

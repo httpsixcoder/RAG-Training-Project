@@ -20,9 +20,13 @@ from processor.query_process.candidate import to_citation
 from processor.query_process.state import QueryGraphState
 from prompt.query_prompt import ANSWER_PROMPT, CLARIFY_ANSWER_TEMPLATE, FALLBACK_ANSWERS
 from utils.client.ai_clients import AIClients
+from utils.context_guard import compress_web
 from utils.sse_util import SSEEvent, push_sse_event
 from utils.task_util import get_node_durations
 from utils.text_clean import clean_chunk_text
+
+# 网页块进 prompt 时的字符上限：搜索摘要普遍 800~1200 字，压缩后只留对题的几句
+WEB_BLOCK_CHARS = 400
 
 
 def _history_text(history: list[dict[str, Any]] | None, budget: int = 2000) -> str:
@@ -41,15 +45,19 @@ def _history_text(history: list[dict[str, Any]] | None, budget: int = 2000) -> s
     return "\n".join(lines)
 
 
-def _context_text(docs: list[dict[str, Any]], budget: int) -> str:
+def _context_text(docs: list[dict[str, Any]], budget: int, query: str = "",
+                  drop_web: bool = False) -> str:
     """按"本地语料优先、联网补充"的顺序拼上下文。
 
     重排是按相关度排的，但云端 rerank 天然给网页高分，若按分数顺序把网页放在最前，
     模型会先锚定网页数字，再和语料拼接，容易产出"08:00 到 18:30"这种混合错误。
     这里把不带（网络）标记的语料排到前面，让"文档优先"的规则在结构上成立。
+
+    网页块额外做一次"按问题压缩"：搜索摘要普遍 800~1200 字，里面混着旅行社电话、
+    FAQ、省份软文，整块塞进 prompt 会让模型从里面挑到和语料冲突的数字。
     """
     local = [d for d in docs if str(d.get("type") or "").lower() != "web"]
-    web = [d for d in docs if str(d.get("type") or "").lower() == "web"]
+    web = [] if drop_web else [d for d in docs if str(d.get("type") or "").lower() == "web"]
     blocks: list[str] = []
     used = 0
     for index, doc in enumerate([*local, *web], start=1):
@@ -59,9 +67,12 @@ def _context_text(docs: list[dict[str, Any]], budget: int) -> str:
         section = str(doc.get("section") or "").strip()
         title = f"{source} · {section}" if section and section not in source else source
         page = doc.get("page_no")
-        tag = "（网络）" if str(doc.get("type") or "").lower() == "web" else ""
+        is_web = str(doc.get("type") or "").lower() == "web"
+        tag = "（网络）" if is_web else ""
         header = f"[{index}] {title}{tag}" + (f"（第{page}页）" if page else "")
         text = clean_chunk_text(str(doc.get("text") or doc.get("content") or "").strip())
+        if is_web:
+            text = compress_web(text, query, limit=WEB_BLOCK_CHARS)
         block = f"{header}\n{text}"
         if used + len(block) > budget:
             break
@@ -206,7 +217,13 @@ class AnswerOutputNode(BaseNode):
         else:
             spots = state.get("spots") or state.get("item_names") or []
             prompt = ANSWER_PROMPT.format(
-                context=_context_text(docs, self.config.max_context_chars),
+                context=_context_text(
+                    docs, self.config.max_context_chars,
+                    state.get("rewritten_query") or state.get("original_query") or "",
+                    # 重排节点已判定"本地已覆盖"时，这里再兜一次：prompt 里干脆不给网页，
+                    # 让"知识库优先"成为结构约束而不是提示词里的软规则。
+                    drop_web=bool((state.get("rerank_stats") or {}).get("local_covered")),
+                ),
                 history=_history_text(state.get("history")),
                 spots="、".join(spots) if spots else "未指定",
                 question=state.get("rewritten_query") or state.get("original_query") or "",

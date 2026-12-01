@@ -91,8 +91,40 @@ class QueryConfig:
     )
     # 本地语料进入上下文的分数下限：低于该值的本地块让位给联网结果，
     # 避免"为了保本地"塞进不相关的内容。
+    # 注意：云端 rerank 对长语料块的打分整体偏低（实测同一批问题 0.14~0.20），
+    # 绝对阈值会把"整批本地块"判死（Q9 曾因此 5 条上下文全是网页）。
+    # 实际生效的下限 = min(本值, 本地最高分 × local_rel_floor)，见 rerank._select_by_source。
     local_min_score_for_context: float = field(
         default_factory=lambda: _env_float("LOCAL_MIN_SCORE_FOR_CONTEXT", 0.25)
+    )
+    local_rel_floor: float = field(
+        default_factory=lambda: _env_float("LOCAL_REL_FLOOR", 0.6)
+    )
+    # 本地保底条数：只要本地有候选，上下文里至少留这么多条，
+    # 不再允许"本地全被判低分 → 整段换成网页"的退化。
+    min_local_in_context: int = field(
+        default_factory=lambda: _env_int("MIN_LOCAL_IN_CONTEXT", 2)
+    )
+    # 知识库优先：本地首条重排分达到该阈值即认为"语料已覆盖"，
+    # 本次不再让网页进入上下文（网页只用于语料真的没有的时候）。
+    # 实测 1 条 1000 字网页软文足以把答案带偏：Q1 开放时间 8:30→8:00、
+    # Q5 人均 80~120→71 元、Q7 束河→大研古城。
+    web_gate_local_score: float = field(
+        default_factory=lambda: _env_float("WEB_GATE_LOCAL_SCORE", 0.30)
+    )
+    # 邻块扩散：命中块的同一文档前后邻居一起进上下文（小片检索、大片阅读）。
+    # 住宿/线路这类"表格 + 说明"文档被标题切开后，答案常落在邻块里：
+    # Q7 的"带老人小孩：束河优先"在命中块的下一块，Q9 的"D5 玉龙雪山"在下下一块。
+    neighbor_expand: bool = field(
+        default_factory=lambda: _env_bool("NEIGHBOR_EXPAND", True)
+    )
+    neighbor_expand_max: int = field(
+        default_factory=lambda: _env_int("NEIGHBOR_EXPAND_MAX", 2)
+    )
+    # 结构锚点加分：问题里出现"D5 / 第五天 / 三日"这类日程锚点时，
+    # 命中同样锚点的本地块加权，避免"线路总览"压过"逐日说明"。
+    anchor_boost: float = field(
+        default_factory=lambda: _env_float("ANCHOR_BOOST", 0.08)
     )
     # 重排后端：api=云端 gte-rerank（默认，不占显存）；local=本地 BGE-Reranker；
     # off=不重排，直接按 RRF/向量分排序。

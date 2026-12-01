@@ -41,13 +41,23 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="重新导入测试语料")
     parser.add_argument("--corpus", default=str(DEFAULT_CORPUS), help="语料目录")
     parser.add_argument("--group", default="travel_eval", help="知识组 ID")
+    parser.add_argument(
+        "--suffix",
+        default="md",
+        help="按扩展名过滤，逗号分隔（md / pdf / md,pdf）。"
+             "默认只导 md：语料目录里同一篇文档既有 md 又有 pdf，全导会切出两份重复块",
+    )
     args = parser.parse_args()
 
     corpus = Path(args.corpus)
     if not corpus.exists():
         raise SystemExit(f"语料目录不存在：{corpus}")
 
-    files = sorted(p for p in corpus.rglob("*") if p.suffix.lower() in SUFFIXES)
+    wanted = {f".{x.strip().lower().lstrip('.')}" for x in args.suffix.split(",") if x.strip()}
+    files = sorted(
+        p for p in corpus.rglob("*")
+        if p.suffix.lower() in SUFFIXES and (not wanted or p.suffix.lower() in wanted)
+    )
     print(f"待导入 {len(files)} 个文件（{corpus}）")
     ok = fail = 0
     for index, path in enumerate(files, 1):

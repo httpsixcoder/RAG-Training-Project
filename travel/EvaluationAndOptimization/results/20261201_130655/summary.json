@@ -1,0 +1,202 @@
+{
+  "run_id": "20261201_130655",
+  "generated_at": "2026-12-01 13:14:08",
+  "dataset": "qa_v3_10.csv",
+  "mode": "inproc",
+  "tag": "ui",
+  "result_file": "result.csv",
+  "samples": 10,
+  "elapsed_s": 432.5,
+  "metrics": {
+    "Faithfulness": 0.9929,
+    "Answer Relevancy": 0.6997,
+    "Context Precision": 0.8306,
+    "Context Recall": 0.9067,
+    "Answer Correctness": 0.7316
+  },
+  "metric_stats": {
+    "Faithfulness": {
+      "mean": 0.9929,
+      "median": 1.0,
+      "min": 0.9286,
+      "max": 1.0,
+      "pass_rate": 1.0,
+      "valid": 10
+    },
+    "Answer Relevancy": {
+      "mean": 0.6997,
+      "median": 0.6817,
+      "min": 0.4639,
+      "max": 0.9441,
+      "pass_rate": 0.4,
+      "valid": 10
+    },
+    "Context Precision": {
+      "mean": 0.8306,
+      "median": 1.0,
+      "min": 0.0,
+      "max": 1.0,
+      "pass_rate": 0.8,
+      "valid": 10
+    },
+    "Context Recall": {
+      "mean": 0.9067,
+      "median": 1.0,
+      "min": 0.6,
+      "max": 1.0,
+      "pass_rate": 0.8,
+      "valid": 10
+    },
+    "Answer Correctness": {
+      "mean": 0.7316,
+      "median": 0.7541,
+      "min": 0.5269,
+      "max": 0.9444,
+      "pass_rate": 0.7,
+      "valid": 10
+    }
+  },
+  "by_spot": {
+    "杭州": {
+      "samples": 2,
+      "metrics": {
+        "Faithfulness": 1.0,
+        "Answer Relevancy": 0.6576,
+        "Context Precision": 1.0,
+        "Context Recall": 0.8334,
+        "Answer Correctness": 0.806
+      }
+    },
+    "成都": {
+      "samples": 2,
+      "metrics": {
+        "Faithfulness": 1.0,
+        "Answer Relevancy": 0.8118,
+        "Context Precision": 0.9166,
+        "Context Recall": 0.9,
+        "Answer Correctness": 0.8891
+      }
+    },
+    "张家界": {
+      "samples": 2,
+      "metrics": {
+        "Faithfulness": 0.9643,
+        "Answer Relevancy": 0.6773,
+        "Context Precision": 0.9166,
+        "Context Recall": 0.8,
+        "Answer Correctness": 0.616
+      }
+    },
+    "云南": {
+      "samples": 2,
+      "metrics": {
+        "Faithfulness": 1.0,
+        "Answer Relevancy": 0.6504,
+        "Context Precision": 0.8195,
+        "Context Recall": 1.0,
+        "Answer Correctness": 0.6849
+      }
+    },
+    "三亚": {
+      "samples": 1,
+      "metrics": {
+        "Faithfulness": 1.0,
+        "Answer Relevancy": 0.7187,
+        "Context Precision": 0.0,
+        "Context Recall": 1.0,
+        "Answer Correctness": 0.5801
+      }
+    },
+    "厦门": {
+      "samples": 1,
+      "metrics": {
+        "Faithfulness": 1.0,
+        "Answer Relevancy": 0.6839,
+        "Context Precision": 1.0,
+        "Context Recall": 1.0,
+        "Answer Correctness": 0.7436
+      }
+    }
+  },
+  "by_category": {
+    "杭州": {
+      "samples": 2,
+      "metrics": {
+        "Faithfulness": 1.0,
+        "Answer Relevancy": 0.6576,
+        "Context Precision": 1.0,
+        "Context Recall": 0.8334,
+        "Answer Correctness": 0.806
+      }
+    },
+    "成都": {
+      "samples": 2,
+      "metrics": {
+        "Faithfulness": 1.0,
+        "Answer Relevancy": 0.8118,
+        "Context Precision": 0.9166,
+        "Context Recall": 0.9,
+        "Answer Correctness": 0.8891
+      }
+    },
+    "张家界": {
+      "samples": 2,
+      "metrics": {
+        "Faithfulness": 0.9643,
+        "Answer Relevancy": 0.6773,
+        "Context Precision": 0.9166,
+        "Context Recall": 0.8,
+        "Answer Correctness": 0.616
+      }
+    },
+    "云南": {
+      "samples": 2,
+      "metrics": {
+        "Faithfulness": 1.0,
+        "Answer Relevancy": 0.6504,
+        "Context Precision": 0.8195,
+        "Context Recall": 1.0,
+        "Answer Correctness": 0.6849
+      }
+    },
+    "三亚": {
+      "samples": 1,
+      "metrics": {
+        "Faithfulness": 1.0,
+        "Answer Relevancy": 0.7187,
+        "Context Precision": 0.0,
+        "Context Recall": 1.0,
+        "Answer Correctness": 0.5801
+      }
+    },
+    "厦门": {
+      "samples": 1,
+      "metrics": {
+        "Faithfulness": 1.0,
+        "Answer Relevancy": 0.6839,
+        "Context Precision": 1.0,
+        "Context Recall": 1.0,
+        "Answer Correctness": 0.7436
+      }
+    }
+  },
+  "latency": {
+    "avg_s": 6.39,
+    "p95_s": 8.93,
+    "total_s": 63.9
+  },
+  "warnings": {
+    "empty_answer": 0,
+    "fallback": 0,
+    "need_clarify": 0,
+    "nan_metrics": 0
+  },
+  "weakest": {
+    "metric": "Answer Relevancy",
+    "value": 0.6997
+  },
+  "strongest": {
+    "metric": "Faithfulness",
+    "value": 0.9929
+  }
+}

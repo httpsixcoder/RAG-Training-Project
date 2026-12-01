@@ -13,6 +13,14 @@ from processor.query_process.base import BaseNode
 from processor.query_process.candidate import dedupe, finalize_scores
 from processor.query_process.state import QueryGraphState
 from utils.client.ai_clients import AIClients
+from utils.client.storage_clients import StorageClients
+from utils.context_guard import (
+    anchor_hit,
+    day_anchors,
+    is_fact_query,
+    local_covers,
+    relevance_hits,
+)
 from utils.text_clean import clean_chunk_text
 
 
@@ -85,6 +93,9 @@ class RerankNode(BaseNode):
                 self.logger.warning(f"重排不可用，按召回分排序: {exc}")
                 candidates = self._fallback_order(candidates)
 
+        # 结构锚点加权："第五天"这类问题里，含 D5 的块要压过只讲总览的块
+        candidates, stats["anchor"] = self._anchor_boost(candidates, query)
+
         threshold = float(
             self.config.min_rerank_score_api if backend == "api" else self.config.min_rerank_score
         )
@@ -97,7 +108,10 @@ class RerankNode(BaseNode):
         if len(passed) < min_keep:
             passed = candidates[:min_keep]
 
-        # 2) 来源配额：本地语料保底，联网结果最多占 web_quota 条
+        # 2) 知识库优先：本地语料已覆盖该问题时，本次不再让网页进上下文
+        passed, local_covered, stats["web_gate"] = self._web_gate(passed, query, state)
+
+        # 3) 来源配额：本地语料保底，联网结果最多占 web_quota 条
         web_quota = self._web_quota(max_keep)
         if web_quota >= max_keep:
             # 配额关闭：沿用"动态断崖截断"
@@ -108,6 +122,9 @@ class RerankNode(BaseNode):
             # 断崖仍作为可观测指标记录（不再直接决定条数，避免把唯一的本地命中切掉）
             _, cliff = self._cliff_cut(passed, min_keep, max_keep, gap_abs)
 
+        # 4) 邻块扩散：命中块的前后邻居一起进上下文（小片检索、大片阅读）
+        candidates, stats["neighbor"] = self._expand_neighbors(candidates, query, state)
+
         for rank, item in enumerate(candidates, start=1):
             item["rank"] = rank
 
@@ -117,7 +134,167 @@ class RerankNode(BaseNode):
         stats["max_keep"] = max_keep
         stats["cliff"] = cliff
         stats["source_quota"] = quota_stats
+        stats["local_covered"] = local_covered
         return {"reranked_docs": candidates, "rerank_stats": stats}
+
+    # ==================== 新增：锚点 / 网页准入 / 邻块扩散 ====================
+
+    def _web_gate(self, candidates: list[dict[str, Any]], query: str,
+                  state: QueryGraphState) -> tuple[list[dict[str, Any]], bool, dict[str, Any]]:
+        """本地已覆盖时剔除网页候选。
+
+        云端 rerank 天然给网页高分（0.8+）而给语料 0.2 上下，只靠分数排序永远
+        轮不到语料；但实测 1 条网页软文就足以把答案的数字带偏，所以这里用
+        "本地首条是否对题"来准入网页，而不是用分数比大小。
+        """
+        web = [c for c in candidates if str(c.get("type") or "").lower() == "web"]
+        if not web:
+            return candidates, False, {"dropped": 0, "reason": "no_web"}
+        try:
+            gate = float(getattr(self.config, "web_gate_local_score", 0.30))
+        except (TypeError, ValueError):
+            gate = 0.30
+        local = [c for c in candidates if str(c.get("type") or "").lower() != "web"]
+        covered, why = local_covers(
+            local, list(state.get("spots") or []), query, gate,
+            list(state.get("filter_cities") or []),
+        )
+        if not covered:
+            return candidates, False, {"dropped": 0, "reason": why}
+        self.logger.info(f"本地语料已覆盖（{why}），本次丢弃 {len(web)} 条网页结果")
+        return local, True, {"dropped": len(web), "reason": why}
+
+    def _anchor_boost(self, candidates: list[dict[str, Any]],
+                      query: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """命中同日程锚点的本地块加权，权重不改变来源结构。"""
+        anchors = day_anchors(query)
+        if not anchors:
+            return candidates, {"anchors": [], "boosted": 0}
+        try:
+            boost = float(getattr(self.config, "anchor_boost", 0.08))
+        except (TypeError, ValueError):
+            boost = 0.08
+        boosted = 0
+        for item in candidates:
+            if str(item.get("type") or "").lower() == "web":
+                continue
+            text = clean_chunk_text(str(item.get("text") or item.get("content") or ""))
+            if anchor_hit(text, anchors):
+                item["score"] = round(float(item.get("score") or 0.0) + boost, 6)
+                item["anchor_hit"] = True
+                boosted += 1
+        candidates.sort(key=lambda x: float(x.get("score") or 0), reverse=True)
+        return candidates, {"anchors": sorted(anchors), "boosted": boosted}
+
+    def _expand_neighbors(self, candidates: list[dict[str, Any]], query: str,
+                          state: QueryGraphState) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """把最佳本地命中块的同一文档前后邻居补进上下文。
+
+        chunk_id 形如 ``doc_id:chunk_index``，相邻块直接拼 chunk_id 即可取回。
+        只补"和问题有关系"的邻居（关键词或日程锚点命中），避免把无关小节塞进来。
+        """
+        stats: dict[str, Any] = {"enabled": False, "added": 0, "ids": []}
+        if not bool(getattr(self.config, "neighbor_expand", True)):
+            stats["reason"] = "disabled"
+            return candidates, stats
+        anchors = day_anchors(query)
+        # 纯事实题（多少钱/几点）命中块本身就是完整答案，扩邻块只会稀释精确率；
+        # 只有"为什么/怎么选"这类需要上下文的题，或带日程锚点的题才扩。
+        if not anchors and is_fact_query(query):
+            stats["reason"] = "fact_query_no_anchor"
+            return candidates, stats
+        anchor_doc = next(
+            (c for c in candidates
+             if str(c.get("type") or "").lower() != "web" and ":" in str(c.get("chunk_id") or "")),
+            None,
+        )
+        if anchor_doc is None:
+            stats["reason"] = "no_local_anchor"
+            return candidates, stats
+
+        stats["enabled"] = True
+        max_add = max(0, int(getattr(self.config, "neighbor_expand_max", 2) or 0))
+        if max_add == 0:
+            stats["reason"] = "max_zero"
+            return candidates, stats
+
+        chunk_id = str(anchor_doc.get("chunk_id"))
+        doc_id, _, index_text = chunk_id.rpartition(":")
+        if not index_text.isdigit():
+            stats["reason"] = "bad_chunk_id"
+            return candidates, stats
+        index = int(index_text)
+
+        wanted = [f"{doc_id}:{index - 1}", f"{doc_id}:{index + 1}"]
+        existed = {str(c.get("chunk_id") or "") for c in candidates}
+        wanted = [cid for cid in wanted if cid not in existed]
+        if not wanted:
+            stats["reason"] = "no_neighbor"
+            return candidates, stats
+
+        try:
+            client = state.get("_milvus_client") or StorageClients.get_milvus_client()
+            rows = client.query(
+                collection_name=self.config.chunks_collection,
+                filter=f'chunk_id in {wanted!r}'.replace("'", '"'),
+                output_fields=[
+                    "chunk_id", "doc_id", "doc_name", "page_no", "source_path", "type",
+                    "text", "content", "title", "image_url", "knowledge_group_id",
+                    "city", "spots", "section", "section_type",
+                ],
+            )
+        except Exception as exc:
+            stats["reason"] = f"query_error: {exc}"
+            self.logger.warning(f"邻块扩散失败，跳过: {exc}")
+            return candidates, stats
+
+        picked: list[dict[str, Any]] = []
+        for row in rows or []:
+            text = clean_chunk_text(str(row.get("text") or row.get("content") or ""))
+            hits = relevance_hits(text, query)
+            if anchors and anchor_hit(text, anchors):
+                hits += 3
+            if hits <= 0:
+                continue
+            picked.append({
+                "chunk_id": str(row.get("chunk_id") or ""),
+                "doc_id": str(row.get("doc_id") or ""),
+                "doc_name": str(row.get("doc_name") or "未命名文档"),
+                "page_no": row.get("page_no"),
+                "type": str(row.get("type") or "text"),
+                "text": str(row.get("text") or row.get("content") or ""),
+                "content": str(row.get("content") or row.get("text") or ""),
+                "title": str(row.get("title") or ""),
+                "source_path": str(row.get("source_path") or ""),
+                "url": str(row.get("image_url") or ""),
+                "image_url": row.get("image_url") or None,
+                "knowledge_group_id": row.get("knowledge_group_id"),
+                "city": str(row.get("city") or ""),
+                "spots": str(row.get("spots") or ""),
+                "section": str(row.get("section") or ""),
+                "section_type": str(row.get("section_type") or ""),
+                "route": anchor_doc.get("route") or "vector",
+                "vector_score": 0.0,
+                "rrf_score": 0.0,
+                "rerank_score": None,
+                # 略低于锚点：保证它出现在锚点之后，但仍高于普通尾部候选
+                "score": round(float(anchor_doc.get("score") or 0.0) * 0.95, 6),
+                "rank": int(anchor_doc.get("rank") or 1) + 1,
+                "expanded": True,
+            })
+        picked.sort(key=lambda x: relevance_hits(x["text"], query), reverse=True)
+        picked = picked[:max_add]
+        if not picked:
+            stats["reason"] = "neighbor_irrelevant"
+            return candidates, stats
+
+        merged = [*candidates, *picked]
+        merged.sort(key=lambda x: float(x.get("score") or 0), reverse=True)
+        stats.update({"added": len(picked), "ids": [c["chunk_id"] for c in picked],
+                      "anchor": chunk_id})
+        self.logger.info(f"邻块扩散补充 {len(picked)} 条: {stats['ids']}")
+        return merged, stats
+
 
     def _web_quota(self, max_keep: int) -> int:
         """最终上下文允许的联网结果条数（>= max_keep 表示不启用配额）。"""
@@ -149,12 +326,37 @@ class RerankNode(BaseNode):
 
         local = [c for c in candidates if not is_web(c)]
         web = [c for c in candidates if is_web(c)]
-        local_ok = [c for c in local if float(c.get("score") or 0) >= floor]
+        # 云端 rerank 对长语料块整体给低分（0.14~0.20 很常见），固定 0.25 的绝对下限
+        # 会把"整批本地块"判死，上下文退化成纯网页。这里改成相对下限：
+        # 有效下限 = min(绝对下限, 本地最高分 × 相对系数)。
+        best_local = max((float(c.get("score") or 0) for c in local), default=0.0)
+        try:
+            rel = float(getattr(self.config, "local_rel_floor", 0.6))
+        except (TypeError, ValueError):
+            rel = 0.6
+        effective_floor = min(floor, best_local * max(0.0, rel)) if local else floor
+        local_ok = [c for c in local if float(c.get("score") or 0) >= effective_floor]
 
         stats: dict[str, Any] = {
-            "enabled": True, "web_quota": web_quota, "local_floor": floor,
+            "enabled": True, "web_quota": web_quota, "local_floor": round(effective_floor, 4),
+            "abs_floor": floor, "best_local": round(best_local, 4),
             "local_available": len(local), "web_available": len(web),
         }
+
+        # 本地保底：只要本地有候选，就不允许被"全部低于下限"整段替换成网页
+        try:
+            min_local = int(getattr(self.config, "min_local_in_context", 2) or 0)
+        except (TypeError, ValueError):
+            min_local = 0
+        if local and len(local_ok) < min(min_local, len(local)):
+            for item in local:
+                if item in local_ok:
+                    continue
+                local_ok.append(item)
+                if len(local_ok) >= min(min_local, len(local)):
+                    break
+            local_ok.sort(key=lambda x: float(x.get("score") or 0), reverse=True)
+            stats["local_floor_relaxed"] = True
 
         if not local_ok:
             picked = web[:max_keep] or local[:max_keep]
@@ -177,7 +379,7 @@ class RerankNode(BaseNode):
                     continue
                 if is_web(item) and web_used >= web_quota:
                     continue
-                if float(item.get("score") or 0) < floor and len(merged) >= min_keep:
+                if float(item.get("score") or 0) < effective_floor and len(merged) >= min_keep:
                     break
                 merged.append(item)
                 used.add(id(item))

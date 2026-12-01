@@ -6,13 +6,18 @@
 
 ```
 EvaluationAndOptimization/
-├── qa_v2_10.csv              # v2 测试集：10 题，按景点组织（question/ground_truth/spot/source_doc）★推荐
+├── qa_v3_10.csv              # v3 测试集：10 题，六城覆盖（含此前没测过的杭州），全部事实可与原文逐字核对 ★当前使用
+├── qa_v2_10.csv              # v2 测试集：10 题，按景点组织（三亚2/厦门2/成都2/云南3/张家界1）
 ├── qa_v1.csv                 # v1 测试集：20 题，5 类各 4 题（question/ground_truth/category/source_doc）
 ├── qa_v1_10.csv              # v1 的 10 题精简版（5 类各 2 题），快速验证用
 ├── datasets/                 # 前端上传的测试集（自动生成）
 ├── eval.py                   # 评估主程序（step_1 ~ step_6）
 ├── report.py                 # 结果 CSV → 离线 HTML 报告
 ├── requirements-eval.txt     # 额外依赖（ragas==0.4.4 等）
+├── tools/                    # 运维脚本
+│   ├── reset_storage.py      # 清空 Milvus / MinIO / MongoDB（支持 --dry-run 与 --scope）
+│   ├── reimport_corpus.py    # 重新导入 test/测试集 下的语料（默认只导 md）
+│   └── build_qa_v3.py        # 生成 qa_v3_10.csv
 ├── results/                  # 运行产物
 │   ├── 20261201_103612/              # 目录名 = 运行时间戳
 │   │   ├── result.csv                # 四要素 + 五指标逐题明细
@@ -202,6 +207,7 @@ python ..\EvaluationAndOptimization\eval.py --tag v2
 | 429 / 超时 | 云端限流，`--workers 1 --timeout 300` |
 | 结果里 `need_clarify=1` | 问题里没识别出景点，被守卫短路了；检查问题是否带了地名 |
 | `trainRAG_chunks` 行数为 0 | Milvus 重启后集合元数据在但数据丢了（本机 2026-12-01 遇到过）。先确认容器 healthy，再跑 `python ..\EvaluationAndOptimization\tools\reimport_corpus.py` 重新导入 20 份语料 |
+| 想把库彻底清空重来 | `python ..\EvaluationAndOptimization\tools\reset_storage.py --dry-run` 先看计划，去掉 `--dry-run` 执行，随后跑 `reimport_corpus.py` 重灌；不要用 `drop_database` 手删，`--scope all` 会连带清掉同实例其它业务数据 |
 | 页面没有结果 | 先在页面点「开始评估」，或跑过 `eval.py` 生成 `results/<时间戳>/result.csv` |
 | 上传测试集报"缺少必需列" | CSV 表头必须是 `question,ground_truth`（spot、source_doc 可选） |
 | 启动评估返回 409 | 同一时刻只允许一个评估，等它跑完或在运行状态里终止 |
@@ -235,7 +241,30 @@ Context Recall 0.633 | Answer Correctness 0.542
 
 ## 九、版本记录
 
-- **v2（本次）**：语料改为「以景点为组织维度」——取消景点攻略/交通指南/美食推荐/酒店信息/线路推荐五个分类目录的检索作用，导入时按 `##` 小节（含 PDF 的「一、xxx」纯文本标题）切块并打 `city/spots/section` 标签，查询先按目的地收敛再检索；新增 `qa_v2_10.csv`（按景点组织的 10 题），`summary.json` 增加 `by_spot`。
+- **v3.1（本次）**：库与测试集整体重来一遍
+  1. `tools/reset_storage.py` 清空 Milvus / MinIO / MongoDB 的项目数据（`trainRAG_chunks`、`trainRAG_item_names`、
+     `trainrag-*` 与旧桶 `raw-docs`/`extracted-images`、`kb001_gpu` 下的会话集合），`--dry-run` 可先演练；
+     同实例里其它业务数据（H3C 样例集合 `kb_*_v1`、`a-bucket` 的 delta_log）默认不动。
+  2. `tools/reimport_corpus.py` 增加 `--suffix`（默认只导 `md`），避免同一篇文档的 md 与 pdf 各切一份重复块；
+     重灌后 `trainRAG_chunks` 恢复到 103 块 / 20 篇。
+  3. 新增 `qa_v3_10.csv`（`tools/build_qa_v3.py` 生成）：杭州 2、成都 2、张家界 2、云南 2、三亚 1、厦门 1，
+     补上此前完全没测过的杭州语料；标准答案只用原文里的数字与规则。
+  4. 答案 prompt 修两处漏项：**枚举题**（各/分别/都有哪些）参考内容有几项就写几项，不再被"最多 4 行"截断；
+     **路线题**先给 D1~Dn 总览、再逐天展开问题问到的那几天；同时提示"PDF 表格被压成一行一个单元格，先还原成行再答"。
+- **v3**：定位到"评分低"的真正原因不在本地检索（5 道难题的本地首条 0.78~0.90，命中的就是标准答案所在块），
+  而在三处装配环节，并已改掉：
+  1. **网页污染**：1 条 800~1200 字的搜索软文足够把数字带偏（Q1 开放时间 8:30→8:00、Q5 人均 80~120→71 元、
+     Q7 束河→大研古城）。现在按"知识库优先"准入：本地首条重排分 ≥ `WEB_GATE_LOCAL_SCORE`(0.30) 且命中识别地点时，
+     本次整批丢弃网页；真要用网页时，网页块按问题压到 400 字以内再进 prompt。
+  2. **本地被绝对阈值判死**：云端 rerank 对长语料块只给 0.14~0.20，`LOCAL_MIN_SCORE_FOR_CONTEXT=0.25` 把 Q9 的
+     5 条本地块全过滤掉，上下文退化成 5 条网页。现在下限改为 `min(绝对值, 本地最高分 × LOCAL_REL_FLOOR(0.6))`，
+     并强制 `MIN_LOCAL_IN_CONTEXT=2` 保底。
+  3. **答案落在邻块**：住宿/线路类文档按标题切开后，"带老人小孩：束河优先"和"D5 玉龙雪山"都在命中块的下一个块。
+     现在对非事实题或带日程锚点（第五天/D5）的题做**邻块扩散**（`NEIGHBOR_EXPAND`），并对命中同一锚点的块加权
+     （`ANCHOR_BOOST`）。事实题不扩散，避免稀释 Context Precision。
+  另外答案 prompt 改为"逐子问逐行作答 + 数字照抄 + 不给资料就没写"（禁止自行加攻略贴士、禁止区间外推），
+  前端结果页去掉「景点表现」两块图，只留五项指标雷达 + 指标分布 + 逐题明细（后端 `summary.by_spot` 仍保留，供报告用）。
+- **v2**：语料改为「以景点为组织维度」——取消景点攻略/交通指南/美食推荐/酒店信息/线路推荐五个分类目录的检索作用，导入时按 `##` 小节（含 PDF 的「一、xxx」纯文本标题）切块并打 `city/spots/section` 标签，查询先按目的地收敛再检索；新增 `qa_v2_10.csv`（按景点组织的 10 题），`summary.json` 增加 `by_spot`。
 - **v1.1**：新增 `qa_v1_10.csv`（10 题精简集）与前端一键评估；结果改为 `results/<时间戳>/` 目录，`summary.json` 增加指标分布、分类、耗时与告警；`report.py` 默认取最近一次运行。
 - **v1**：20 题，覆盖景点/交通/美食/住宿/线路 5 类，按现有 20 份语料编写标准答案。
   指标作为基线，后续调 prompt / 检索参数 / 切块后同样跑这 20 题做对比。
