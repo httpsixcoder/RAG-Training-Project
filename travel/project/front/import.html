@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>文档导入 · 旅游 RAG 知识库</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body data-page="import">
+  <div class="app">
+    <aside class="sidebar" id="app-sidebar"></aside>
+
+    <main class="main">
+      <header class="page-head">
+        <div>
+          <p class="eyebrow">Import · M1</p>
+          <h1>文档导入</h1>
+          <p class="sub">上传 PDF、图片或 Markdown，实时查看上传、解析、切块、向量化、入库各节点的进度、耗时与说明。</p>
+        </div>
+        <div class="head-actions">
+          <span class="chip" data-mode-chip><span class="dot"></span><span>检测连接…</span></span>
+        </div>
+      </header>
+
+      <div class="grid import-grid">
+        <section class="card upload-card">
+          <div class="card-head">
+            <h2>上传文件</h2>
+            <span class="count">支持多选</span>
+          </div>
+
+          <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="选择文件并上传">
+            <div class="dz-ico">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+            </div>
+            <h3>拖拽文件到这里，或点击选择</h3>
+            <p>每个文件独立展示处理节点、当前阶段与耗时</p>
+            <div class="dz-types"><span>PDF</span><span>JPG / PNG / WEBP</span><span>Markdown</span></div>
+          </div>
+          <input type="file" id="file-input" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.md,.markdown" hidden>
+
+          <div class="upload-opts">
+            <div class="field">
+              <label for="group-select">归属知识组</label>
+              <select class="select" id="group-select">
+                <option value="">加载中…</option>
+              </select>
+            </div>
+
+            <details class="advanced">
+              <summary>切块与解析参数</summary>
+              <div class="adv-body">
+                <div class="form-row">
+                  <div class="field">
+                    <label for="chunk-size">切块大小（字符）</label>
+                    <input class="input" id="chunk-size" type="number" min="200" max="2000" placeholder="服务配置">
+                  </div>
+                  <div class="field">
+                    <label for="chunk-overlap">重叠（字符）</label>
+                    <input class="input" id="chunk-overlap" type="number" min="0" placeholder="服务配置">
+                  </div>
+                </div>
+                <label class="check"><input type="checkbox" id="enable-vlm" checked> 为图片生成 VLM 描述</label>
+              </div>
+            </details>
+
+            <p class="foot-note">PDF ≤ 100MB · 图片 ≤ 20MB · MD ≤ 10MB。上传进度与服务端处理进度分段展示；服务端阶段耗时按状态轮询的时间估算。</p>
+          </div>
+        </section>
+
+        <section class="card queue-card">
+          <div class="card-head">
+            <h2>任务队列 <span class="count" id="queue-count"></span></h2>
+            <button class="btn ghost sm" id="clear-done" type="button">清理已完成</button>
+          </div>
+          <div class="task-list" id="task-list"></div>
+          <div class="empty-state" id="queue-empty">
+            <div class="empty-ico">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13h4l2 3h4l2-3h4"/><path d="M5.5 5h13L21 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5L5.5 5Z"/></svg>
+            </div>
+            还没有导入任务，选择文件后这里会显示每个节点的实时进度。
+          </div>
+        </section>
+      </div>
+
+      <section class="card recent-card" style="margin-top:18px">
+        <div class="card-head">
+          <h2>最近导入 <span class="count" id="recent-count"></span></h2>
+          <button class="btn ghost sm" id="refresh-docs" type="button">刷新</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>文档</th>
+                <th>类型</th>
+                <th>知识组</th>
+                <th>状态</th>
+                <th>切块</th>
+                <th>上传时间</th>
+              </tr>
+            </thead>
+            <tbody id="recent-body">
+              <tr><td colspan="6" class="faint" style="padding:26px;text-align:center">加载中…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <noscript><p style="padding:24px">本页面需要启用 JavaScript。</p></noscript>
+  <script src="js/api.js"></script>
+  <script src="js/demo.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/import.js"></script>
+</body>
+</html>

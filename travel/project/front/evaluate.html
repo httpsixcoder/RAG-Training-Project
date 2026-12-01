@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>评估看板 · 旅游 RAG 知识库</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body data-page="evaluate">
+  <div class="app">
+    <aside class="sidebar" id="app-sidebar"></aside>
+
+    <main class="main">
+      <header class="page-head">
+        <div>
+          <p class="eyebrow">Evaluate · M7</p>
+          <h1>评估看板</h1>
+          <p class="sub">上传 CSV 测试集或使用内置默认测试集，逐题评估并可视化五要素指标、TTFT 与 P95 延迟。</p>
+        </div>
+        <div class="head-actions">
+          <span class="chip" data-mode-chip><span class="dot"></span><span>检测连接…</span></span>
+          <button class="btn ghost" id="export-btn" type="button" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0 4-4m-4 4-4-4"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>
+            导出结果
+          </button>
+        </div>
+      </header>
+
+      <section class="card run-control">
+        <div class="control-row">
+          <div class="field grow">
+            <label for="dataset-select">测试集</label>
+            <select class="select" id="dataset-select">
+              <option value="">加载中…</option>
+            </select>
+          </div>
+          <button class="btn ghost" id="upload-dataset" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+            上传 CSV
+          </button>
+          <div class="field">
+            <label for="eval-group">知识组</label>
+            <select class="select" id="eval-group">
+              <option value="">全量（不限）</option>
+            </select>
+          </div>
+          <div class="control-actions">
+            <button class="btn primary" id="run-btn" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4.5 19 12 7 19.5Z"/></svg>
+              开始评估
+            </button>
+            <button class="btn danger" id="cancel-btn" type="button" hidden>取消运行</button>
+          </div>
+        </div>
+
+        <details class="advanced" id="config-details">
+          <summary>评估参数（检索与模型快照）</summary>
+          <div class="cfg-grid">
+            <div class="field"><label for="cfg-topk">top_k</label><input class="input" id="cfg-topk" type="number" min="1" max="100" value="20"></div>
+            <div class="field"><label for="cfg-topn">top_n</label><input class="input" id="cfg-topn" type="number" min="1" max="20" value="5"></div>
+            <div class="field"><label for="cfg-rrf">rrf_k</label><input class="input" id="cfg-rrf" type="number" min="1" max="1000" value="60"></div>
+            <div class="field"><label>生成 / 向量模型</label><input class="input" value="qwen-flash / bge-m3" disabled></div>
+            <div class="field" style="justify-content:flex-end;gap:8px">
+              <label class="check"><input type="checkbox" id="cfg-hyde" checked> 启用 HyDE</label>
+              <label class="check"><input type="checkbox" id="cfg-mcp" checked> 启用 MCP 联网</label>
+            </div>
+          </div>
+        </details>
+
+        <p class="hint">内置默认测试集为 20 道云南旅游问答；上传 CSV 需包含 <span class="mono">question</span>、<span class="mono">reference_answer</span> 两列（UTF-8，≤10MB，≤5000 行）。</p>
+        <input type="file" id="dataset-file" accept=".csv,text/csv" hidden>
+      </section>
+
+      <section class="card progress-card hidden" id="progress-card" style="margin-top:16px">
+        <div class="run-progress-top">
+          <div>
+            <p class="run-name" id="run-name">评估运行</p>
+            <p class="run-sub" id="run-sub">准备中…</p>
+          </div>
+          <div class="run-meta">
+            <span class="badge teal" id="run-status">运行中</span>
+            <span class="chip" id="run-elapsed">0.0 秒</span>
+          </div>
+        </div>
+        <div class="progress big-progress"><i id="run-bar" style="width:0%"></i></div>
+        <div class="run-progress-info">
+          <span id="run-info">等待任务启动…</span>
+          <span id="run-pct">0%</span>
+        </div>
+        <div class="run-log" id="run-log"><div class="log-empty">等待首个题目完成…</div></div>
+      </section>
+
+      <section class="metrics-grid" id="metrics-grid" style="margin-top:18px">
+        <article class="metric-card na" data-metric="context_recall">
+          <div class="m-top"><div><div class="m-name">上下文召回率</div><div class="m-en">Context Recall</div></div></div>
+          <div class="m-val"><span data-val>—</span><small>%</small></div>
+          <div class="m-bar"><i data-bar style="width:0%"></i></div>
+          <p class="m-desc">参考答案要点被检索上下文覆盖的比例</p>
+        </article>
+        <article class="metric-card na" data-metric="context_precision">
+          <div class="m-top"><div><div class="m-name">上下文精确率</div><div class="m-en">Context Precision</div></div></div>
+          <div class="m-val"><span data-val>—</span><small>%</small></div>
+          <div class="m-bar"><i data-bar style="width:0%"></i></div>
+          <p class="m-desc">检索上下文中相关块占比与排序质量</p>
+        </article>
+        <article class="metric-card na" data-metric="faithfulness">
+          <div class="m-top"><div><div class="m-name">忠实度</div><div class="m-en">Faithfulness</div></div></div>
+          <div class="m-val"><span data-val>—</span><small>%</small></div>
+          <div class="m-bar"><i data-bar style="width:0%"></i></div>
+          <p class="m-desc">生成答案是否可由检索上下文支撑（抗幻觉）</p>
+        </article>
+        <article class="metric-card na" data-metric="answer_relevancy">
+          <div class="m-top"><div><div class="m-name">答案相关性</div><div class="m-en">Answer Relevancy</div></div></div>
+          <div class="m-val"><span data-val>—</span><small>%</small></div>
+          <div class="m-bar"><i data-bar style="width:0%"></i></div>
+          <p class="m-desc">生成答案与问题的相关程度</p>
+        </article>
+        <article class="metric-card na" data-metric="answer_correctness">
+          <div class="m-top"><div><div class="m-name">答案正确性</div><div class="m-en">Answer Correctness</div></div></div>
+          <div class="m-val"><span data-val>—</span><small>%</small></div>
+          <div class="m-bar"><i data-bar style="width:0%"></i></div>
+          <p class="m-desc">生成答案与参考答案的一致程度</p>
+        </article>
+      </section>
+
+      <section class="grid chart-grid">
+        <div class="card">
+          <div class="card-head"><h2>五要素指标</h2><span class="count">0 ~ 1 · 越高越好</span></div>
+          <div class="radar-wrap">
+            <div id="radar" style="flex:1;min-width:250px"></div>
+            <div class="radar-legend" id="radar-legend"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>延迟与压测</h2>
+            <button class="btn ghost sm" id="pressure-btn" type="button">运行压测 · 5 并发</button>
+          </div>
+          <div class="stat-row">
+            <div class="stat-tile">
+              <div class="s-label">TTFT · 平均首字</div>
+              <div class="s-val"><span id="st-ttft-avg">—</span><small>ms</small></div>
+              <div class="s-sub">首个 token 返回时间</div>
+            </div>
+            <div class="stat-tile">
+              <div class="s-label">TTFT · P95</div>
+              <div class="s-val"><span id="st-ttft-p95">—</span><small>ms</small></div>
+              <div class="s-sub">95% 请求的首字延迟</div>
+            </div>
+            <div class="stat-tile">
+              <div class="s-label">端到端 P95</div>
+              <div class="s-val"><span id="st-p95">—</span><small>ms</small></div>
+              <div class="s-sub">逐题 / 压测总耗时</div>
+            </div>
+            <div class="stat-tile">
+              <div class="s-label">成功率</div>
+              <div class="s-val"><span id="st-success">—</span><small></small></div>
+              <div class="s-sub" id="st-success-sub">成功题数 / 总题数</div>
+            </div>
+          </div>
+          <div class="chart-box" id="latency-chart"></div>
+          <p class="foot-note" id="pressure-note">尚未运行压测。端到端 P95 来自逐题耗时；点击「运行压测」可用 5 路并发流式请求实测 TTFT 与 P95。</p>
+        </div>
+      </section>
+
+      <section class="card observability-card" style="margin-top:16px">
+        <div class="card-head">
+          <h2>链路追踪 · 耗时与成本</h2>
+          <span class="faint" id="trace-backend">后端：—</span>
+        </div>
+        <div class="stat-row" style="margin-bottom:12px">
+          <div class="stat-tile">
+            <div class="s-label">Token 总量 <span class="faint" id="cost-calls">— 次调用</span></div>
+            <div class="s-val"><span id="obs-tokens">—</span><small>tok</small></div>
+            <div class="s-sub" id="obs-token-breakdown">输入 / 输出 —</div>
+          </div>
+          <div class="stat-tile">
+            <div class="s-label">本次成本 <span class="faint" id="cost-currency">CNY</span></div>
+            <div class="s-val"><span id="obs-cost">—</span><small>元</small></div>
+            <div class="s-sub" id="obs-cost-note">按 token 用量 × 单价估算</div>
+          </div>
+          <div class="stat-tile">
+            <div class="s-label">链路节点 <span class="faint" id="trace-count">—</span></div>
+            <div class="s-val"><span id="obs-trace-nodes">—</span><small>个</small></div>
+            <div class="s-sub" id="obs-trace-engine">指标引擎：—</div>
+          </div>
+          <div class="stat-tile">
+            <div class="s-label">LLM 判定 <span class="faint" id="obs-engine-badge">—</span></div>
+            <div class="s-val" style="font-size:15px;padding-top:6px"><span id="obs-llm-judges">—</span></div>
+            <div class="s-sub">生成 + 指标判定 token 统计</div>
+          </div>
+        </div>
+        <div class="node-timeline" id="node-timeline">
+          <p class="faint" style="font-size:12px;margin:0">运行评估后展示各节点耗时与 before/after 变更（悬停查看）。</p>
+        </div>
+        <p class="foot-note">追踪后端：<span class="mono" id="trace-backend-note">—</span>。配置 LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY 后自动上报到 Langfuse；未配置时保留本地追踪树。</p>
+      </section>
+
+      <section class="card cases-card">
+        <div class="card-head">
+          <h2>逐题结果 <span class="count" id="case-count"></span></h2>
+          <span class="faint" id="case-note">运行结束后可查看每题详情</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>问题</th>
+                <th title="上下文召回率">召回</th>
+                <th title="上下文精确率">精确</th>
+                <th title="忠实度">忠实</th>
+                <th title="答案相关性">相关</th>
+                <th title="答案正确性">正确</th>
+                <th>耗时</th>
+                <th>状态</th>
+              </tr>
+            </thead>
+            <tbody id="cases-body">
+              <tr><td colspan="9" class="faint" style="padding:30px;text-align:center">尚未运行评估</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog class="modal" id="case-dialog">
+    <div class="modal-head">
+      <h3 id="case-dialog-title">题目详情</h3>
+      <button class="modal-close" type="button" data-close aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body case-detail" id="case-detail"></div>
+    <div class="modal-foot"><button class="btn ghost" type="button" data-close>关闭</button></div>
+  </dialog>
+
+  <noscript><p style="padding:24px">本页面需要启用 JavaScript。</p></noscript>
+  <script src="js/api.js"></script>
+  <script src="js/demo.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/evaluate.js"></script>
+</body>
+</html>

@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>检索对话 · 旅游 RAG 知识库</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body data-page="chat">
+  <div class="app">
+    <aside class="sidebar" id="app-sidebar"></aside>
+
+    <main class="main">
+      <header class="page-head">
+        <div>
+          <p class="eyebrow">Chat · M2</p>
+          <h1>检索对话</h1>
+          <p class="sub">基于知识库的三路检索与流式生成，实时展示每个检索节点的耗时与当前运行节点。</p>
+        </div>
+        <div class="head-actions">
+          <span class="chip" data-mode-chip><span class="dot"></span><span>检测连接…</span></span>
+          <button class="btn ghost" id="new-session" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            新会话
+          </button>
+          <button class="btn danger" id="clear-history" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13"/></svg>
+            清空历史
+          </button>
+        </div>
+      </header>
+
+      <div class="chat-layout">
+        <section class="card chat-card">
+          <div class="chat-topbar">
+            <span class="session-title" id="session-title">当前会话：<b>未建立</b></span>
+            <span class="grow"></span>
+            <span class="badge" id="chat-status">空闲</span>
+          </div>
+
+          <div class="chat-scroll" id="chat-scroll">
+            <div class="history-note hidden" id="history-note">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 8v4l3 2"/></svg>
+              <span class="grow" id="history-label">上次会话 · 最近 3 条</span>
+              <button type="button" id="history-clear">清除这条历史</button>
+            </div>
+
+            <div id="messages"></div>
+
+            <div class="chat-empty" id="chat-empty">
+              <div class="empty-ico">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a7.5 7.5 0 0 1-8 7.5 8.4 8.4 0 0 1-3.2-.6L4 20l1.6-4.4A7.3 7.3 0 0 1 4.5 12 7.5 7.5 0 0 1 12 4.5a7.5 7.5 0 0 1 9 7Z"/></svg>
+              </div>
+              <h3>从一个旅行问题开始</h3>
+              <p>例如：云南大理古城有哪些必去景点？7 天路线怎么安排？</p>
+            </div>
+          </div>
+
+          <form class="composer" id="chat-form" autocomplete="off">
+            <div class="composer-box">
+              <textarea id="chat-input" rows="1" maxlength="1000" placeholder="输入你的旅行问题，Enter 发送，Shift + Enter 换行" aria-label="输入问题"></textarea>
+              <button class="btn primary send-btn" id="send-btn" type="submit" aria-label="发送">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13m0 0-5-5m5 5-5 5"/></svg>
+              </button>
+              <button class="btn danger sm" id="stop-btn" type="button" hidden>停止</button>
+            </div>
+            <p class="composer-hint">
+              <span>生成期间可随时停止；回答引用可展开查看来源。</span>
+              <span>仅展示上一次会话的最新 3 条记录</span>
+            </p>
+          </form>
+        </section>
+
+        <aside class="card pipeline-card">
+          <div class="card-head">
+            <h2>检索链路</h2>
+            <span class="badge" id="pipe-state">待运行</span>
+          </div>
+
+          <div class="pipe-now">
+            <span>当前节点：</span><strong id="pipe-current">—</strong>
+            <span class="elapsed" id="pipe-elapsed"></span>
+          </div>
+
+          <ol class="pipeline" id="pipeline"></ol>
+          <div class="pipe-meta" id="pipe-meta"></div>
+          <p class="foot-note">节点耗时由前端接收流式事件的时间估算；检索路数与候选数来自 <span class="mono">meta</span> 事件。演示模式包含更细的检索子节点耗时。</p>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <noscript><p style="padding:24px">本页面需要启用 JavaScript。</p></noscript>
+  <script src="js/api.js"></script>
+  <script src="js/demo.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/chat.js"></script>
+</body>
+</html>
